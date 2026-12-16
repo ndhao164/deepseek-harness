@@ -82,7 +82,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { Context } from '@deepseek-ai/cordis'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
-import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
+import type { ApiKeyRejection, CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -251,27 +251,61 @@ export function apply(ctx: Context, config: Config): void {
     return raw
   })
 
-  const resolveApiKey = async (
+  const keyDefectWarnings = new Set<string>()
+  const warnSkippedCredential = (provider: string, ref: string, detail: string): void => {
+    const marker = `${provider}\u0000${ref}\u0000${detail}`
+    if (keyDefectWarnings.has(marker)) return
+    keyDefectWarnings.add(marker)
+    ctx.logger.warn(`llm-pi-ai: provider "${provider}" credential ${ref} ${detail}; continuing with the remaining keys`)
+  }
+
+  const resolveApiKeys = async (
     provider: string,
     profile: ResolvedPiAiProviderProfile,
-  ): Promise<string | undefined> => {
-    const ref = profile.apiKeyEnv
+  ): Promise<string[] | undefined> => {
+    const refs = profile.apiKeyRefs
     // Only a profile that names no credential at all defers to pi-ai's
     // provider-native discovery. Once one is named, a miss must fail loud:
     // handing pi-ai `undefined` would let it pick up an unrelated ambient key
     // (OPENAI_API_KEY and friends), billing another tenant for a request the
     // deployment meant to authenticate differently.
-    if (ref === undefined) return undefined
+    if (refs.length === 0) return undefined
     const credentials = ctx.get('credentials')
-    const hit = credentials !== undefined
-      ? (await credentials.resolve(ref))?.value
-      // Without the seam the environment is the whole credential plane.
-      : launchEnvironmentOf(ctx).get(ref)?.value
-    if (hit !== undefined && hit.length > 0) {
+    const keys: string[] = []
+    const missing: CredentialRef[] = []
+    const invalid: { ref: CredentialRef; reason: ApiKeyRejection }[] = []
+    for (const ref of refs) {
+      const hit = credentials !== undefined
+        ? (await credentials.resolve(ref))?.value
+        // Without the seam the environment is the whole credential plane.
+        : launchEnvironmentOf(ctx).get(ref)?.value
+      if (hit === undefined || hit.length === 0) {
+        missing.push(ref)
+        continue
+      }
       // A stored key picks up surrounding whitespace, which is trimmed. Any other defect fails here, where the
       // reference to fix can be named, instead of inside `fetch`.
       const checked = normalizeApiKey(hit)
-      if (checked.ok) return checked.value
+      if (!checked.ok) {
+        invalid.push({ ref, reason: checked.reason })
+        continue
+      }
+      if (!keys.includes(checked.value)) keys.push(checked.value)
+    }
+    if (keys.length > 0) {
+      for (const ref of missing) warnSkippedCredential(provider, ref, 'is not set')
+      for (const { ref, reason } of invalid) {
+        warnSkippedCredential(
+          provider,
+          ref,
+          reason === 'empty' ? 'is blank' : 'contains characters no HTTP header can carry',
+        )
+      }
+      return keys
+    }
+    const firstInvalid = invalid[0]
+    if (firstInvalid !== undefined) {
+      const { ref, reason } = firstInvalid
       // The key never enters the text. The Models page is named as its usual writer; a hand-edited `.env` or a shell
       // export can supply the same value.
       const defect: Record<ApiKeyRejection, string> = {
@@ -279,15 +313,29 @@ export function apply(ctx: Context, config: Config): void {
         illegalCharacters: 'contains characters no HTTP header can carry;'
           + ` set ${ref} to the raw key alone (the web Models page writes it)`,
       }
-      throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
+      throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[reason]}`, INVALID_CREDENTIAL_CODE)
+    }
+    const single = refs.length === 1 ? refs[0] : undefined
+    if (single !== undefined) {
+      const ref = single
+      throw new LlmError(
+        `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${ref}, which is not`
+        + ` set — store ${ref} through the credentials service (the web Models page writes it) or export it,`
+        + ' and remove apiKeyEnv only if this provider should authenticate from pi-ai\'s own environment discovery',
+        'MISSING_CREDENTIAL',
+      )
     }
     throw new LlmError(
-      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${ref}, which is not`
-      + ` set — store ${ref} through the credentials service (the web Models page writes it) or export it,`
-      + ' and remove apiKeyEnv only if this provider should authenticate from pi-ai\'s own environment discovery',
+      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${refs.join(', ')}, none of`
+      + ' which is set — store one through the credentials service (the web Models page writes it) or export it,'
+      + ' and remove apiKeyEnv/apiKeyEnvs only if this provider should authenticate from pi-ai\'s own environment discovery',
       'MISSING_CREDENTIAL',
     )
   }
+  const resolveApiKey = async (
+    provider: string,
+    profile: ResolvedPiAiProviderProfile,
+  ): Promise<string | undefined> => (await resolveApiKeys(provider, profile))?.[0]
 
   // One store and one ambient context for the whole plugin instance: both read
   // through `ctx` per call, so they stay correct across the collection rebuilds
@@ -296,6 +344,7 @@ export function apply(ctx: Context, config: Config): void {
   const adapter = new PiAiAdapter({
     profiles,
     resolveApiKey,
+    resolveApiKeys,
     auth,
     prepareHeaders: (request, headers) => ctx.waterfall('llm-pi-ai/request-headers', request, headers, () => headers),
     resolveAttachments: () => ctx.get('attachments'),

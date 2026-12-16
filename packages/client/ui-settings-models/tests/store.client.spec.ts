@@ -211,6 +211,53 @@ describe('ModelsSettingsStore', () => {
     expect(state.namespaces.get('llm-pi-ai')?.ns).toBe('llm-pi-ai')
   })
 
+  it('describes every reference of a rotating key pool and stays usable when a later key resolves', async () => {
+    const directory = [{
+      provider: 'acme-gateway', displayName: 'Acme', settingsNs: 'llm-pi-ai',
+      settingsPath: ['providers', 'acme-gateway'], active: true,
+    }]
+    const namespace: SettingsNamespaceView = {
+      ns: 'llm-pi-ai',
+      schema: {},
+      value: {
+        providers: {
+          'acme-gateway': {
+            apiKeyEnv: 'ACME_API_KEY',
+            apiKeyEnvs: ['ACME_API_KEY_2', 'ACME_API_KEY_3'],
+          },
+        },
+      },
+      user: {},
+      base: {},
+      autoGenerate: true,
+      applies: 'live',
+      secrets: [],
+      revision: 0,
+    }
+    const { ctx, mirror, seenRefs } = api({
+      providers: () => Promise.resolve(ok({ providers: directory })),
+      describeSettings: () => Promise.resolve(remoteOk({ writable: true, hasDocument: true, namespaces: [namespace] })),
+      describeCredentials: refs => Promise.resolve(remoteOk(Object.fromEntries(
+        refs.map(ref => [ref, { configured: ref === 'ACME_API_KEY_2', writable: true }]),
+      ))),
+    })
+    const store = new ModelsSettingsStore(ctx, settingsSchema, mirror)
+    await store.load()
+    const row = store.store.getSnapshot().rows[0]
+    expect(seenRefs).toEqual([['ACME_API_KEY', 'ACME_API_KEY_2', 'ACME_API_KEY_3']])
+    expect(row).toMatchObject({
+      apiKeyEnv: 'ACME_API_KEY',
+      apiKeyEnvs: ['ACME_API_KEY_2', 'ACME_API_KEY_3'],
+      credential: { configured: false },
+    })
+    expect(row?.credentialChecks).toEqual({
+      ACME_API_KEY: { configured: false, writable: true },
+      ACME_API_KEY_2: { configured: true, writable: true },
+      ACME_API_KEY_3: { configured: false, writable: true },
+    })
+    expect(providerUsable(row!)).toBe(true)
+  })
+
   it('names the pi-ai adapter for a namespace whose whole form is a pi-ai profile, and the namespace itself otherwise', async () => {
     const form = (schema: Schema): JsonValue => JSON.parse(JSON.stringify(schema.toJSON())) as JsonValue
     const profile = { apiKeyEnv: Schema.string(), baseURL: Schema.string(), models: Schema.array(Schema.string()) }

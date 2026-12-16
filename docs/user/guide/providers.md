@@ -46,6 +46,29 @@ To change a provider’s model order, edit it in **Settings → Models** and dra
 
 If a saved default names a provider that was deleted, the composer displays **Select model** and blocks input until another model is selected.
 
+## Rotate multiple API keys
+
+A custom model API, or any pi-ai provider, can authenticate with more than one key. Store each key under its own credential reference, then list the references in `apiKeyEnvs` on that provider's `cordis.patch.yml` entry:
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      my-gateway:
+        apiKeyEnv: GATEWAY_API_KEY_1
+        apiKeyEnvs:
+          - GATEWAY_API_KEY_2
+          - GATEWAY_API_KEY_3
+        api: openai-completions
+        baseURL: https://gateway.example/v1
+        models:
+          - id: gateway-model
+```
+
+The adapter resolves every reference on each request and starts from the key that last worked. An authentication, quota, or rate-limit failure before any output moves to the next key and continues down the list; the key that succeeds stays selected until it fails, and a later request resumes from the next configured key after all keys failed. Unset or malformed references are skipped while another key resolves; if none resolves, the request fails with `MISSING_CREDENTIAL` before contacting the provider. Add the additional keys to `$DSH_HOME/.credentials.yaml` under `refs`, or export the matching environment variables.
+
+In **Settings → Models**, the custom model API create card and editor offer **Add another API key** for this pool. Each added field stores its key under the next `<PROVIDER>_API_KEY_N` reference, writes the ordered references into `apiKeyEnvs`, and shows a delete control beside the field to remove the reference and its stored credential on **Apply**. The first API key stays in `apiKeyEnv`.
+
 ## Advanced configuration
 
 The generated [plugin configuration catalog](../../config-catalog.md) lists every supported field and default for every plugin; [`dsh-llm-pi-ai`](../../config-catalog.md#deepseek-aidsh-llm-pi-ai) is the provider section this page configures. The [`dsh-llm-pi-ai`](../../../packages/llm/llm-pi-ai/README.md) and [`dsh-llm-deepseek`](../../../packages/llm/llm-deepseek/README.md) references own direct `cordis.patch.yml` configuration, catalog resolution, reasoning controls, credentials, and adapter errors.

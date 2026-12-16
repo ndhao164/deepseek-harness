@@ -46,6 +46,29 @@ Provider ID 是永久的，因为请求、已保存会话、模型默认值和�
 
 如果已保存默认值指向已删除的提供商，输入框会显示**选择模型**，并在选择其他模型前阻止输入。
 
+## 轮换多个 API 密钥
+
+自定义模型 API（或任何 pi-ai 提供商）可以使用多个密钥认证。将每个密钥保存在各自的凭据引用下，然后在该提供商的 `cordis.patch.yml` 条目中通过 `apiKeyEnvs` 列出这些引用：
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      my-gateway:
+        apiKeyEnv: GATEWAY_API_KEY_1
+        apiKeyEnvs:
+          - GATEWAY_API_KEY_2
+          - GATEWAY_API_KEY_3
+        api: openai-completions
+        baseURL: https://gateway.example/v1
+        models:
+          - id: gateway-model
+```
+
+适配器在每次请求时解析所有引用，并从最近一次成功的密钥开始。在任何输出之前遇到认证、配额或限流失败时，会切换到下一个密钥并继续沿列表向下尝试；成功的密钥会保持选中直到它失败，全部密钥都失败后，后续请求会从下一个配置的密钥继续。其他密钥可用时，未设置或格式错误的引用会被跳过；所有引用都无法解析时，请求会在联系提供商之前以 `MISSING_CREDENTIAL` 失败。将额外的密钥添加到 `$DSH_HOME/.credentials.yaml` 的 `refs` 下，或导出对应的环境变量。
+
+在**设置 → 模型**中，自定义模型 API 的创建卡片和编辑器为这一密钥池提供**添加另一个 API 密钥**按钮。每个新增字段会把密钥保存到下一个 `<PROVIDER>_API_KEY_N` 引用下，将有序引用写入 `apiKeyEnvs`，并在字段旁显示删除控件，在**保存**时移除该引用及其已存凭据。第一个 API 密钥仍保存在 `apiKeyEnv` 中。
+
 ## 进阶配置
 
 自动生成的[插件配置目录](../../config-catalog.zh.md)列出每个插件的所有受支持字段与默认值；[`dsh-llm-pi-ai`](../../config-catalog.zh.md#deepseek-aidsh-llm-pi-ai) 就是本页所配置的那个提供商段落。[`dsh-llm-pi-ai`](../../../packages/llm/llm-pi-ai/README.zh.md) 和 [`dsh-llm-deepseek`](../../../packages/llm/llm-deepseek/README.zh.md) 参考文档负责直接 `cordis.patch.yml` 配置、目录解析、推理控制、凭据与适配器错误。

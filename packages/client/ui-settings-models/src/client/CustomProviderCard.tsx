@@ -28,6 +28,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { IconTrashOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { apiKeyFailure } from './apiKey.ts'
 import { ApiKeyInput } from './ApiKeyInput.tsx'
 import { EditorFooter } from './EditorFooter.tsx'
@@ -73,6 +74,54 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+/** One additional API-key draft row on the custom-provider create card. */
+function ExtraKeyRow(props: {
+  readonly index: number
+  readonly value: string
+  readonly failure: ReturnType<typeof apiKeyFailure>
+  readonly disabled: boolean
+  readonly t: (key: keyof typeof en) => string
+  readonly onChange: (index: number, value: string) => void
+  readonly onRemove: (index: number) => void
+}): ReactNode {
+  const { index, value, failure, disabled, t, onChange, onRemove } = props
+  const n = index + 2
+  const label = t('keyAdditionalLabel').replace('{n}', String(n))
+  const removeLabel = t('keyRemoveAdditional').replace('{n}', String(n))
+  const handleChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    onChange(index, event.target.value)
+  }, [index, onChange])
+  const handleRemove = useCallback((): void => { onRemove(index) }, [index, onRemove])
+  return (
+    <div className={styles['field']}>
+      <span className={styles['fieldLabel']}>{label}</span>
+      <div className={styles['keyRow']}>
+        <ApiKeyInput
+          t={t}
+          value={value}
+          placeholder={t('keyPlaceholder')}
+          aria-label={label}
+          invalid={failure !== undefined}
+          disabled={disabled}
+          onChange={handleChange}
+        />
+        <Tooltip label={removeLabel} side="top" portal>
+          <button
+            type="button"
+            className={`${styles['iconButton']} ${styles['iconButtonDanger']}`}
+            aria-label={removeLabel}
+            disabled={disabled}
+            onClick={handleRemove}
+          >
+            <IconTrashOutlineRegular size={14} />
+          </button>
+        </Tooltip>
+      </div>
+      {failure === undefined ? null : <p className={styles['error']}>{t(failure)}</p>}
+    </div>
+  )
 }
 
 /** A requirement of the card that no field reports until a create is refused for it. */
@@ -121,6 +170,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const [baseURL, setBaseURL] = useState('')
   const [protocol, setProtocol] = useState(protocols[0] ?? '')
   const [keyDraft, setKeyDraft] = useState('')
+  const [extraKeys, setExtraKeys] = useState<readonly string[]>([])
   const [models, setModels] = useState<readonly ModelDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
@@ -151,12 +201,17 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const modelFailure = validateDeepSeekModels(models)
     ?? validateReasoningEfforts(models, reasoning.levelsOnly ? reasoning.levels : undefined)
   // A blank key is a legal choice only where the protocol can authenticate without one.
+  const extraKeyFailures = extraKeys.map(apiKeyFailure)
+  const extraKeyFailure = extraKeyFailures.find(failure => failure !== undefined)
   const keyMissing = protocolNeedsKey(protocol) && keyDraft.trim().length === 0
+    && extraKeys.every(value => value.trim().length === 0)
   const keyFailure = keyMissing ? 'keyRequired' as const : apiKeyFailure(keyDraft)
   // The typed key with paste whitespace removed. A blank field yields an empty
   // string, which the create path reads as "no key supplied" — a route may
   // legitimately authenticate through the provider's own ambient discovery.
   const keyValue = keyDraft.trim()
+  const extraKeyValues = extraKeys.map(value => value.trim()).filter(value => value.length > 0)
+  const probeKey = keyValue.length > 0 ? keyValue : extraKeyValues[0]
   /** The requirements a blank or untouched field leaves unmet, which only a refused create reports. */
   const unmet = new Set<Requirement>([
     ...route.length === 0 ? ['route' as const] : [],
@@ -165,7 +220,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     ...keyMissing ? ['key' as const] : [],
   ])
   const ready = unmet.size === 0 && !routeInvalid && !routeTaken && !baseUrlInvalid
-    && modelFailure === undefined && keyFailure === undefined
+    && modelFailure === undefined && keyFailure === undefined && extraKeyFailure === undefined
   /** Whether the last refused create found this requirement unmet and it still is. */
   const reported = (requirement: Requirement): boolean => refused.unmet.has(requirement) && unmet.has(requirement)
 
@@ -173,6 +228,10 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const createOnce = async (): Promise<string | undefined> => {
     const keyRef = deriveKeyRef(route)
     const storesKey = keyValue.length > 0
+    const extraEntries = extraKeyValues.map((value, index) => ({
+      ref: `${keyRef}_${index + 2}`,
+      value,
+    }))
     if (!committed) {
       const profile = {
         ...displayName.length === 0 ? {} : { displayName },
@@ -181,6 +240,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         // key left blank keeps its provider-native auth path (a credential
         // chain, ADC) instead of resolving a reference nothing ever sets.
         ...storesKey ? { apiKeyEnv: keyRef } : {},
+        ...extraEntries.length === 0 ? {} : { apiKeyEnvs: extraEntries.map(entry => entry.ref) },
         api: protocol,
         baseURL: normalizedBaseURL,
         models: models.map(model => ({ ...model })),
@@ -208,6 +268,10 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
       // and the retry above now goes straight back to this write.
       if (stored !== undefined) return stored
     }
+    for (const entry of extraEntries) {
+      const stored = await operations.storeCredential(entry.ref, entry.value)
+      if (stored !== undefined) return stored
+    }
     return undefined
   }
 
@@ -228,6 +292,12 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
 
   const onKeyChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
     setKeyDraft(event.target.value)
+  }, [])
+  const changeExtraKey = useCallback((index: number, next: string): void => {
+    setExtraKeys(current => current.map((item, itemIndex) => itemIndex === index ? next : item))
+  }, [])
+  const removeExtraKey = useCallback((index: number): void => {
+    setExtraKeys(current => current.filter((_, itemIndex) => itemIndex !== index))
   }, [])
 
   const cancel = useCallback((): void => { onClose(committed) }, [committed, onClose])
@@ -325,6 +395,31 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           ? null
           : <p className={styles[keyMissing && !reported('key') ? 'advancedHint' : 'error']}>{t(keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure)}</p>}
       </div>
+      <div className={styles['field']}>
+        {extraKeys.map((value, index) => (
+          <ExtraKeyRow
+            key={index}
+            index={index}
+            value={value}
+            failure={extraKeyFailures[index]}
+            disabled={disabled}
+            t={t}
+            onChange={changeExtraKey}
+            onRemove={removeExtraKey}
+          />
+        ))}
+        <div>
+          <button
+            type="button"
+            className={styles['secondaryButton']}
+            disabled={disabled}
+            onClick={() => { setExtraKeys(current => [...current, '']) }}
+          >
+            {t('keyAddAdditional')}
+          </button>
+        </div>
+        <p className={styles['advancedHint']}>{t('keyRotationHint')}</p>
+      </div>
       <ModelListEditor
         models={models}
         onChange={setModels}
@@ -337,11 +432,11 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           settingsNs: NS,
           baseURL: normalizedBaseURL,
           api: protocol,
-          ...keyValue.length === 0 ? {} : { apiKey: keyValue },
+          ...probeKey === undefined ? {} : { apiKey: probeKey },
         }}
         probeBlocked={baseUrlInvalid
           ? 'customBaseUrlInvalid'
-          : keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure}
+          : keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure ?? extraKeyFailure}
         operations={operations}
         t={t}
         disabled={profileDisabled}

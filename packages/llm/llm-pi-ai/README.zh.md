@@ -35,7 +35,9 @@ kind: "package-reference"
 
 ### 配置提供方路由
 
-每个 profile 都可以设置 `retryPolicy`；省略时使用 normal mode、最多重试五次。`apiKeyEnv` 是按请求经 harness 凭据 seam 解析的凭据引用，因此配置文件绝不包含密钥；解析为空的引用会让请求以 `MISSING_CREDENTIAL` 失败。省略它会让路由保持已配置但无密钥（configured-but-keyless）状态，对已安装目录路由而言即交由 pi-ai 提供方原生的环境发现。
+每个 profile 都可以设置 `retryPolicy`；省略时使用 normal mode、最多重试五次。`apiKeyEnv` 是按请求经 harness 凭据 seam 解析的凭据引用，因此配置文件绝不包含密钥；解析为空的引用会让请求以 `MISSING_CREDENTIAL` 失败。省略它会让路由保持已配置但无密钥（configured-but-keyless）状态，对已安装目录路由而言即交由 pi-ai 提供方原生的环境发现。`apiKeyEnvs` 在 `apiKeyEnv` 之后按轮换顺序追加凭据引用：某个密钥解析为不可用值时，只要还有其他密钥可用就会跳过它；在任何输出之前遇到认证、配额或限流失败时，路由会切换到下一个密钥，成功的密钥会保持选中直到它失败。所有引用都解析不到时，请求会在任何网络调用之前以 `MISSING_CREDENTIAL` 失败。
+
+模型页的自定义模型 API 创建卡片和编辑器通过**添加另一个 API 密钥**提供这一密钥池：每个新增字段都会把密钥保存到下一个 `<ROUTE>_API_KEY_N` 引用下，并将有序引用写入 `apiKeyEnvs`。删除新增字段会在保存时移除对应引用，并删除由页面管理的已存凭据。
 
 ```yaml
 - name: '@deepseek-ai/dsh-llm-pi-ai'
@@ -43,6 +45,9 @@ kind: "package-reference"
     providers:
       openai:
         apiKeyEnv: OPENAI_API_KEY
+        apiKeyEnvs:
+          - OPENAI_API_KEY_2
+          - OPENAI_API_KEY_3
         baseURL: https://proxy.example.com:8443
         reasoning: high
         requestImagePixelBudget: 4194304 # total pixels; 2048 by 2048 default
@@ -79,6 +84,7 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `apiKeyEnv` | 无 | 按请求解析的凭据引用；省略时交由 pi-ai 环境发现 |
+| `apiKeyEnvs` | 无 | 在 `apiKeyEnv` 之后按顺序尝试的额外凭据引用，在认证、配额或限流失败时切换 |
 | `displayName` | 提供方名 | 选择器界面显示的标签 |
 | `api` | 目录协议 | 协议格式；仅目录不提供的路由需要 |
 | `baseURL` | 目录端点 | 路由上所有模型的端点 |

@@ -63,6 +63,22 @@ describe('providerUsable', () => {
     expect(providerUsable(otherRow({ credential: undefined }))).toBe(false)
   })
 
+  it('stays usable while any configured reference of a rotating key pool resolves', () => {
+    const configured = { configured: true, source: 'file' as const, writable: true }
+    expect(providerUsable(otherRow({
+      apiKeyEnv: 'HFAI_API_KEY',
+      apiKeyEnvs: ['HFAI_API_KEY_2'],
+      credential: missingCredential,
+      credentialChecks: { HFAI_API_KEY: missingCredential, HFAI_API_KEY_2: configured },
+    }))).toBe(true)
+    expect(providerUsable(otherRow({
+      apiKeyEnv: 'HFAI_API_KEY',
+      apiKeyEnvs: ['HFAI_API_KEY_2'],
+      credential: missingCredential,
+      credentialChecks: { HFAI_API_KEY: missingCredential, HFAI_API_KEY_2: missingCredential },
+    }))).toBe(false)
+  })
+
   it('treats a reference-free registered route as provider-native authentication', () => {
     expect(providerUsable(otherRow({ apiKeyEnv: undefined, credential: undefined }))).toBe(true)
   })

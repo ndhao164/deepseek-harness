@@ -30,6 +30,7 @@ const PiAiConfig = Schema.object({
   providers: Schema.dict(Schema.object({
     apiKey: Schema.string().role('secret'),
     apiKeyEnv: Schema.string().role('credential-ref'),
+    apiKeyEnvs: Schema.array(Schema.string().role('credential-ref')),
     displayName: Schema.string(),
     api: Schema.union(PROTOCOLS),
     baseURL: Schema.string(),
@@ -1303,6 +1304,112 @@ describe('hand-declared providers', () => {
       expectedRevision: 7,
     })
     expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY', 'gw-key')
+  })
+
+  it('creates a custom provider with additional rotating API keys', async () => {
+    const { mutate, set, onClose } = mountCard()
+    const key2 = en.keyAdditionalLabel.replace('{n}', '2')
+    const key3 = en.keyAdditionalLabel.replace('{n}', '3')
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key-1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.keyAddAdditional }))
+    fireEvent.click(screen.getByRole('button', { name: en.keyAddAdditional }))
+    fireEvent.change(screen.getByLabelText(key2), { target: { value: 'gw-key-2' } })
+    fireEvent.change(screen.getByLabelText(key3), { target: { value: 'gw-key-3' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'acme-large' } })
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate)).toEqual({
+      ns: 'llm-pi-ai',
+      ops: [{
+        op: 'set',
+        path: ['providers', 'acme-gateway'],
+        value: {
+          apiKeyEnv: 'ACME_GATEWAY_API_KEY',
+          apiKeyEnvs: ['ACME_GATEWAY_API_KEY_2', 'ACME_GATEWAY_API_KEY_3'],
+          api: 'openai-completions',
+          baseURL: 'https://gateway.acme.example/v1',
+          models: [{ id: 'acme-large' }],
+        },
+      }],
+      expectedRevision: 7,
+    })
+    expect(set).toHaveBeenNthCalledWith(1, 'ACME_GATEWAY_API_KEY', 'gw-key-1')
+    expect(set).toHaveBeenNthCalledWith(2, 'ACME_GATEWAY_API_KEY_2', 'gw-key-2')
+    expect(set).toHaveBeenNthCalledWith(3, 'ACME_GATEWAY_API_KEY_3', 'gw-key-3')
+  })
+
+  it('drops an additional key row before creating the provider', async () => {
+    const { mutate, set, onClose } = mountCard()
+    const remove2 = en.keyRemoveAdditional.replace('{n}', '2')
+
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key-1' } })
+    fireEvent.click(screen.getByRole('button', { name: en.keyAddAdditional }))
+    fireEvent.click(screen.getByRole('button', { name: en.keyAddAdditional }))
+    fireEvent.change(screen.getByLabelText(en.keyAdditionalLabel.replace('{n}', '2')), { target: { value: 'discard-me' } })
+    fireEvent.change(screen.getByLabelText(en.keyAdditionalLabel.replace('{n}', '3')), { target: { value: 'keep-me' } })
+    fireEvent.click(screen.getByRole('button', { name: remove2 }))
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'acme-large' } })
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(firstMutate(mutate).ops[0]?.value).toMatchObject({
+      apiKeyEnv: 'ACME_GATEWAY_API_KEY',
+      apiKeyEnvs: ['ACME_GATEWAY_API_KEY_2'],
+    })
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY', 'gw-key-1')
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_2', 'keep-me')
+    expect(set).not.toHaveBeenCalledWith(expect.any(String), 'discard-me')
+  })
+
+  it('adds a rotating key to an existing custom provider from the editor', async () => {
+    const { mutate, set } = await mountSection({
+      providers: {
+        'acme-gateway': {
+          apiKeyEnv: 'ACME_GATEWAY_API_KEY',
+          api: 'openai-completions',
+          baseURL: 'https://acme.test/v1',
+          models: [{ id: 'm' }],
+        },
+      },
+      declaredRoutes: ['acme-gateway'],
+    })
+    openEditor('acme-gateway')
+    fireEvent.click(screen.getByRole('button', { name: en.keyAddAdditional }))
+    fireEvent.change(screen.getByLabelText(en.keyAdditionalLabel.replace('{n}', '2')), { target: { value: 'second-key' } })
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(set).toHaveBeenCalledOnce() })
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_2', 'second-key')
+    expect(firstMutate(mutate).ops).toContainEqual({
+      op: 'set',
+      path: ['providers', 'acme-gateway', 'apiKeyEnvs'],
+      value: ['ACME_GATEWAY_API_KEY_2'],
+    })
+  })
+
+  it('renders configured additional key refs in the custom provider editor', async () => {
+    await mountSection({
+      providers: {
+        'acme-gateway': {
+          apiKeyEnv: 'ACME_GATEWAY_API_KEY',
+          apiKeyEnvs: ['ACME_GATEWAY_API_KEY_2'],
+          api: 'openai-completions',
+          baseURL: 'https://acme.test/v1',
+          models: [{ id: 'm' }],
+        },
+      },
+      declaredRoutes: ['acme-gateway'],
+    })
+    openEditor('acme-gateway')
+    expect(screen.getByLabelText(en.keyAdditionalLabel.replace('{n}', '2'))).toBeTruthy()
   })
 
   it('scopes each card to fields a provider can actually own', async () => {

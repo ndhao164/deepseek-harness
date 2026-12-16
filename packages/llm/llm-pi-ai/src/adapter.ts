@@ -52,6 +52,7 @@ import type {
   GenerateOptions,
   ImageAttachmentAccess,
   LlmImageRequestPricing,
+  LlmFailure,
   LlmModelInfo,
   LlmProviderInfo,
   LlmResolvedModelInfo,
@@ -105,6 +106,14 @@ export interface PiAiAdapterOptions {
    * `MISSING_CREDENTIAL` rather than falling back.
    */
   resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<string | undefined>
+  /**
+   * Resolve every credential for one route in rotation order, or `undefined`
+   * to defer to the route's pi-ai auth. When provided, a key-specific failure
+   * before any chunk is emitted moves the route to the next credential; the
+   * healthy credential stays selected for later calls. Omission falls back to
+   * {@link resolveApiKey}.
+   */
+  resolveApiKeys?: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<readonly string[] | undefined>
   /**
    * How every collection this adapter builds resolves auth the request-level
    * `apiKey` override does not cover. Required rather than optional: a
@@ -170,6 +179,18 @@ function profileOptions(
     // The agent recovery layer owns visible attempts; one adapter call is one SDK attempt.
     maxRetries: 0,
   }
+}
+
+/** Failure codes that identify the credential's account rather than the request payload. */
+const KEY_ROTATION_CODES: ReadonlySet<string> = new Set(['AUTH', 'QUOTA', 'RATE_LIMIT', 'INVALID_CREDENTIAL'])
+
+/** HTTP statuses that identify a credential's account rather than the request payload. */
+const KEY_ROTATION_STATUSES: ReadonlySet<number> = new Set([401, 402, 403, 429])
+
+/** Whether one provider failure should move the route to its next configured credential. */
+function rotatesCredential(failure: Pick<LlmFailure, 'code' | 'status'>): boolean {
+  return KEY_ROTATION_CODES.has(failure.code)
+    || (failure.status !== undefined && KEY_ROTATION_STATUSES.has(failure.status))
 }
 
 /**
@@ -300,6 +321,7 @@ function requestHeaders(
  */
 export class PiAiAdapter extends LlmAdapter {
   private snapshot: PiAiSnapshot | undefined
+  private readonly keyCursors = new Map<string, number>()
 
   constructor(private readonly config: PiAiAdapterOptions) {
     super()
@@ -450,6 +472,18 @@ export class PiAiAdapter extends LlmAdapter {
     return this.streamWithSnapshot(options, this.current())
   }
 
+  /** Resolve the keys one call may rotate through; a single undefined entry means ambient auth. */
+  private async resolveCredentialKeys(
+    provider: string,
+    profile: ResolvedPiAiProviderProfile,
+  ): Promise<readonly (string | undefined)[]> {
+    if (this.config.resolveApiKeys !== undefined) {
+      const keys = await this.config.resolveApiKeys(provider, profile)
+      return keys !== undefined && keys.length > 0 ? keys : [undefined]
+    }
+    return [await this.config.resolveApiKey(provider, profile)]
+  }
+
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
@@ -478,14 +512,12 @@ export class PiAiAdapter extends LlmAdapter {
       model,
       options.reasoningEffort ?? profile.reasoning,
     )
-    const apiKey = await this.config.resolveApiKey(options.provider, profile)
-
-    const consumer = new AbortController()
-    const upstream = options.signal === undefined
-      ? consumer.signal
-      : AbortSignal.any([options.signal, consumer.signal])
+    const keys = await this.resolveCredentialKeys(options.provider, profile)
+    const mayRotate = keys.length > 1
+    const startIndex = mayRotate
+      ? ((this.keyCursors.get(options.provider) ?? 0) % keys.length + keys.length) % keys.length
+      : 0
     const streamIdleTimeoutMs = profile.streamIdleTimeoutMs
-    using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
 
     try {
       const containsImage = options.messages.some(message => contentHasImage(message.content))
@@ -500,64 +532,137 @@ export class PiAiAdapter extends LlmAdapter {
         this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
       }
       const prefixDigests: PrefixDigests = new Map()
-      const converted = attachments === undefined
-        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
-        : await toPiContext({ ...request, signal: watchdog.signal }, {
-          attachments,
-          resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
-          maxRequestImageBytes: profile.maxRequestImageBytes,
-          maxRequestImages: profile.maxRequestImages,
-          imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
-          requestImagePolicy: resolveImageRequestBudget(model, profile),
-        }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+      const conversionAbort = new AbortController()
+      const conversionSignal = options.signal === undefined
+        ? conversionAbort.signal
+        : AbortSignal.any([options.signal, conversionAbort.signal])
+      let converted: Awaited<ReturnType<typeof toPiContext>>
+      try {
+        converted = attachments === undefined
+          ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+          : await toPiContext({ ...request, signal: conversionSignal }, {
+            attachments,
+            resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
+            maxRequestImageBytes: profile.maxRequestImageBytes,
+            maxRequestImages: profile.maxRequestImages,
+            imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
+            requestImagePolicy: resolveImageRequestBudget(model, profile),
+          }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+      } catch (error: unknown) {
+        if (options.signal?.aborted) {
+          throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+        }
+        throw error
+      }
       const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
         && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
       const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
         this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
       })
-      // The last response decides: pi-ai reports each one, and a call it
-      // resends ends on the response to the request it sent last.
-      let lastResponse: ProviderResponse | undefined
-      const events = snapshot.models.streamSimple(model, context, {
-        ...profileOptions(profile, reasoning, apiKey),
-        onResponse: (response) => { lastResponse = response },
-        ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
-        ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
-        signal: watchdog.signal,
-        headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-      })
-      const chunks = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, () => lastResponse)
-      const iterator = chunks[Symbol.asyncIterator]()
-      let exhausted = false
-      try {
-        while (true) {
-          const result = await watchdog.next(iterator)
-          if (result.done) {
-            exhausted = true
-            return
+      let lastFailure: LlmError | undefined
+      for (let offset = 0; offset < keys.length; offset++) {
+        const keyIndex = (startIndex + offset) % keys.length
+        const apiKey = keys[keyIndex]
+        if (mayRotate) this.keyCursors.set(options.provider, keyIndex)
+        const consumer = new AbortController()
+        const upstream = options.signal === undefined
+          ? consumer.signal
+          : AbortSignal.any([options.signal, consumer.signal])
+        using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
+        // The last response decides: pi-ai reports each one, and a call it
+        // resends ends on the response to the request it sent last.
+        let lastResponse: ProviderResponse | undefined
+        let committed = false
+        let rotated = false
+        const pending: StreamChunk[] = []
+        let exhausted = false
+        try {
+          const events = snapshot.models.streamSimple(model, context, {
+            ...profileOptions(profile, reasoning, apiKey),
+            onResponse: (response) => { lastResponse = response },
+            ...options.temperature === undefined ? {} : { temperature: options.temperature },
+            ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+            ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+            signal: watchdog.signal,
+            headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
+          })
+          const chunks = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, () => lastResponse)
+          const iterator = chunks[Symbol.asyncIterator]()
+          try {
+            while (true) {
+              const result = await watchdog.next(iterator)
+              if (result.done) {
+                exhausted = true
+                break
+              }
+              const chunk = result.value
+              if (committed) {
+                if (chunk.type === 'finish' && mayRotate && chunk.reason.kind === 'error'
+                  && rotatesCredential(chunk.reason.failure)) {
+                  // Output already reached the caller, so the next call rotates instead of replaying this one.
+                  this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+                }
+                yield chunk
+                continue
+              }
+              pending.push(chunk)
+              if (chunk.type === 'finish') {
+                if (mayRotate && chunk.reason.kind === 'error' && rotatesCredential(chunk.reason.failure)) {
+                  // Nothing has reached the caller yet: discard this attempt and try the next key.
+                  lastFailure = LlmError.fromFailure(chunk.reason.failure)
+                  this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+                  rotated = true
+                  break
+                }
+                committed = true
+                for (const buffered of pending) yield buffered
+                pending.length = 0
+              } else if (chunk.type !== 'usage') {
+                committed = true
+                for (const buffered of pending) yield buffered
+                pending.length = 0
+              }
+            }
+          } finally {
+            if (!exhausted) {
+              consumer.abort('pi-ai stream consumer stopped')
+              // A demand the deadline abandoned can stay pending forever, and this
+              // generator queues its return behind it; the abort above owns SDK termination.
+              /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
+              void iterator.return(undefined).catch(() => {})
+            }
           }
-          yield result.value
-        }
-      } finally {
-        if (!exhausted) {
+          if (rotated) continue
+          if (!committed) {
+            for (const buffered of pending) yield buffered
+          }
+          return
+        } catch (error: unknown) {
+          if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
+            throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
+          }
+          if (options.signal?.aborted) {
+            throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+          }
+          if (mayRotate && error instanceof LlmError && rotatesCredential(error.failure)) {
+            this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+            if (!committed) {
+              lastFailure = error
+              continue
+            }
+            throw error
+          }
+          throw error
+        } finally {
           consumer.abort('pi-ai stream consumer stopped')
-          // A demand the deadline abandoned can stay pending forever, and this
-          // generator queues its return behind it; the abort above owns SDK termination.
-          /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
-          void iterator.return(undefined).catch(() => {})
         }
       }
+      throw lastFailure ?? new LlmError('pi-ai stream failed on every configured credential', 'PI_AI_ERROR')
     } catch (error: unknown) {
-      if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
-        throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
-      }
-      if (options.signal?.aborted) {
+      if (options.signal?.aborted && !(error instanceof LlmError && error.code === 'ABORTED')) {
         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
       }
       throw error
-    } finally {
-      consumer.abort('pi-ai stream consumer stopped')
     }
   }
 }

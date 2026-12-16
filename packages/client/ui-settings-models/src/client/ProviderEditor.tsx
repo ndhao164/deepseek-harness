@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import type { CredentialInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconTrashOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   DeepSeekModelsEditor, modelDrafts, validateDeepSeekModels,
 } from './DeepSeekModelsEditor.tsx'
@@ -148,6 +148,70 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** Read a list of non-empty credential references from one profile field. */
+function stringListAt(source: unknown, key: string): string[] {
+  if (!isRecord(source)) return []
+  const value = source[key]
+  if (!Array.isArray(value)) return []
+  const refs: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string' && item.length > 0 && !refs.includes(item)) refs.push(item)
+  }
+  return refs
+}
+
+/** One additional rotating API-key row on a declared pi-ai provider editor. */
+function ExtraKeyRow(props: {
+  readonly t: (key: keyof typeof en) => string
+  readonly refName: string
+  readonly label: string
+  readonly value: string
+  readonly failure: ReturnType<typeof apiKeyFailure>
+  readonly saved: CredentialInfo | undefined
+  readonly disabled: boolean
+  readonly removeLabel: string
+  readonly onChange: (ref: string, value: string) => void
+  readonly onRemove: (ref: string) => void
+}): ReactNode {
+  const { t, refName, label, value, failure, saved, disabled, removeLabel, onChange, onRemove } = props
+  const handleChange = useCallback((event: ChangeEvent<HTMLInputElement>): void => {
+    onChange(refName, event.target.value)
+  }, [onChange, refName])
+  const handleRemove = useCallback((): void => { onRemove(refName) }, [onRemove, refName])
+  const savedDisplay = saved?.source === 'file'
+    ? { saved: { masked: saved.masked, ...saved.writable ? { clear: handleRemove } : {} } }
+    : {}
+  return (
+    <div className={styles['field']}>
+      <span className={styles['fieldLabel']}>{label}</span>
+      <div className={styles['keyRow']}>
+        <ApiKeyInput
+          t={t}
+          value={value}
+          {...savedDisplay}
+          placeholder={t('keyPlaceholder')}
+          aria-label={label}
+          invalid={failure !== undefined}
+          disabled={disabled}
+          onChange={handleChange}
+        />
+        <Tooltip label={removeLabel} side="top" portal>
+          <button
+            type="button"
+            className={`${styles['iconButton']} ${styles['iconButtonDanger']}`}
+            aria-label={removeLabel}
+            disabled={disabled}
+            onClick={handleRemove}
+          >
+            <IconTrashOutlineRegular size={14} />
+          </button>
+        </Tooltip>
+      </div>
+      {failure === undefined ? null : <p className={styles['error']}>{t(failure)}</p>}
+    </div>
+  )
+}
+
 /**
  * The minimal path ops carrying `after` over `before`, both as the card sees
  * them. Only keys the card observed are named; fields absent from both sides
@@ -222,6 +286,13 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   })
   // Undefined is untouched; strings hold new input and a reference stages removal.
   const [keyDraft, setKeyDraft] = useState<string | { readonly ref: string; readonly removed?: true }>()
+  const [extraRefs, setExtraRefs] = useState<string[]>(() => {
+    const adapterNs = props.adapterNs ?? namespace.ns
+    if (layoutOf(adapterNs) !== 'pi-ai' || props.declared !== true || props.credentialOnly === true) return []
+    return stringListAt(schema.getPath(namespace.value, settingsPath), 'apiKeyEnvs')
+  })
+  const [extraKeyDrafts, setExtraKeyDrafts] = useState<Record<string, string>>({})
+  const [removedExtraRefs, setRemovedExtraRefs] = useState<Readonly<Record<string, true>>>({})
   const keyText = typeof keyDraft === 'string' ? keyDraft : ''
   const keyRemoval = typeof keyDraft === 'object' ? keyDraft : undefined
   const [busy, setBusy] = useState(false)
@@ -247,6 +318,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const adapterNs = props.adapterNs ?? namespace.ns
   const layout = layoutOf(adapterNs)
   const keyRef = refFor(schema, namespace, settingsPath, props.provider)
+  const supportsKeyPool = layout === 'pi-ai' && props.declared === true && props.credentialOnly !== true
+  const existingExtraRefs = stringListAt(fallback, 'apiKeyEnvs')
+  const keptExtraRefs = supportsKeyPool
+    ? extraRefs.filter(ref => !removedExtraRefs[ref]
+      && (existingExtraRefs.includes(ref) || (extraKeyDrafts[ref] ?? '').trim().length > 0))
+    : []
   // The same schema read the create card makes, so the choices offered here
   // and there cannot drift apart: both come from the adapter's own `Config`.
   // Only the pi-ai layout has a per-route protocol for the read to find, and
@@ -310,10 +387,15 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // as "no key supplied" rather than as a key — that is how a card whose
   // provider already has a stored key is edited without re-entering it.
   const keyValue = keyText.trim()
+  const extraKeyFailures = extraRefs.map(ref => apiKeyFailure(extraKeyDrafts[ref] ?? ''))
+  const extraKeyFailure = extraKeyFailures.find(failure => failure !== undefined)
+  const hasExtraKeyInput = extraRefs.some(ref => (extraKeyDrafts[ref] ?? '').trim().length > 0)
   // A route whose protocol cannot authenticate without a key needs a key reference or a typed key.
-  const protocolNeedsKeyHere = layout === 'pi-ai' && protocolNeedsKey(probeApi)
-    && stringAt(draft, 'apiKeyEnv') === undefined && stringAt(fallback, 'apiKeyEnv') === undefined
-  const protocolKeyMissing = protocolNeedsKeyHere && keyValue.length === 0
+  const hasNamedKeyRef = stringAt(draft, 'apiKeyEnv') !== undefined || stringAt(fallback, 'apiKeyEnv') !== undefined
+    || stringListAt(draft, 'apiKeyEnvs').length > 0 || stringListAt(fallback, 'apiKeyEnvs').length > 0
+    || (supportsKeyPool && keptExtraRefs.length > 0)
+  const protocolNeedsKeyHere = layout === 'pi-ai' && protocolNeedsKey(probeApi) && !hasNamedKeyRef
+  const protocolKeyMissing = protocolNeedsKeyHere && keyValue.length === 0 && !hasExtraKeyInput
   const credentialRequiredFailure = (props.credentialRequired === true
     && keyText.length > 0 && keyValue.length === 0) || protocolKeyMissing
     ? 'keyRequired' as const
@@ -322,6 +404,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const keyRequirementQuiet = protocolKeyMissing && !refused.keyMissing
   // An edited-but-unsaved endpoint, and a key typed but not yet stored.
   const probeBaseURL = stringAt(draft, 'baseURL') ?? stringAt(fallback, 'baseURL')
+  const probeKey = keyValue.length > 0
+    ? keyValue
+    : extraRefs.map(ref => (extraKeyDrafts[ref] ?? '').trim()).find(value => value.length > 0) ?? ''
   const probe = {
     settingsNs: adapterNs,
     // Naming the route lets an adapter that already describes it answer from
@@ -329,7 +414,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     provider: props.provider,
     ...probeBaseURL === undefined ? {} : { baseURL: probeBaseURL },
     ...probeApi === undefined ? {} : { api: probeApi },
-    ...keyValue.length === 0 ? {} : { apiKey: keyValue },
+    ...probeKey.length === 0 ? {} : { apiKey: probeKey },
   }
   /**
    * The write for this card, or a failure message. Every edit travels as
@@ -341,7 +426,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     const ns = namespace.ns
     // Removing a catalog route's conventional reference restores native auth.
     // Other aliases and custom routes keep their named environment fallback.
-    const profileDraft = clearsDerivedRef ? schema.deletePath(draft, ['apiKeyEnv']) : draft
+    let profileDraft = clearsDerivedRef ? schema.deletePath(draft, ['apiKeyEnv']) : draft
+    if (supportsKeyPool && JSON.stringify(existingExtraRefs) !== JSON.stringify(keptExtraRefs)) {
+      profileDraft = keptExtraRefs.length === 0
+        ? schema.deletePath(profileDraft, ['apiKeyEnvs'])
+        : schema.setPath(profileDraft, ['apiKeyEnvs'], keptExtraRefs)
+    }
     // A pi-ai profile names the conventional reference only when this page is
     // about to store a key. Otherwise the provider keeps its native auth path.
     const next = layout === 'pi-ai' && stringAt(profileDraft, 'apiKeyEnv') === undefined
@@ -379,6 +469,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       // A later settings failure cannot restore a secret that was deleted.
       setKeyDraft({ ...keyRemoval, removed: true })
     }
+    for (const ref of Object.keys(removedExtraRefs)) {
+      if (keyRemoval?.ref === ref) continue
+      const removed = await operations.removeCredential(ref)
+      if (removed !== undefined) return { message: removed }
+    }
     if (ops.length > 0) {
       const written = await operations.writeSettings(ns, ops, expectedRevision)
       if (written.kind === 'conflict') return { message: t('conflict') }
@@ -391,7 +486,14 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const stored = await operations.storeCredential(keyRef, keyValue)
       if (stored !== undefined) return { message: stored }
     }
+    for (const ref of keptExtraRefs) {
+      const value = (extraKeyDrafts[ref] ?? '').trim()
+      if (value.length === 0) continue
+      const stored = await operations.storeCredential(ref, value)
+      if (stored !== undefined) return { message: stored }
+    }
     setKeyDraft('')
+    setExtraKeyDrafts({})
     return undefined
   }
 
@@ -463,6 +565,28 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     setFailure(undefined)
   }, [savedCredential])
 
+  const addExtraKey = useCallback((): void => {
+    setExtraRefs((current) => {
+      const taken = new Set([keyRef, ...current, ...existingExtraRefs, ...Object.keys(removedExtraRefs)])
+      let index = 2
+      while (taken.has(`${keyRef}_${index}`)) index += 1
+      return [...current, `${keyRef}_${index}`]
+    })
+    setFailure(undefined)
+  }, [existingExtraRefs, keyRef, removedExtraRefs])
+
+  const removeExtraKey = useCallback((ref: string): void => {
+    setExtraRefs(current => current.filter(item => item !== ref))
+    setExtraKeyDrafts(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== ref)))
+    setRemovedExtraRefs(current => ({ ...current, [ref]: true }))
+    setFailure(undefined)
+  }, [])
+
+  const changeExtraKey = useCallback((ref: string, next: string): void => {
+    setExtraKeyDrafts(current => ({ ...current, [ref]: next }))
+    setFailure(undefined)
+  }, [])
+
   const changeRetry = useCallback((next: Record<string, unknown> | undefined): void => {
     setDraft(current => next === undefined
       ? schema.deletePath(current, ['retryPolicy'])
@@ -471,7 +595,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
 
   const submit = useCallback((): void => {
     if ((props.credentialOnly !== true && modelFailure !== undefined)
-      || retryFailure !== undefined || shownKeyFailure !== undefined) {
+      || retryFailure !== undefined || shownKeyFailure !== undefined || extraKeyFailure !== undefined) {
       // The retry fields sit in a fold that may be closed; the model list unfolds its own rows.
       if (retryFailure !== undefined) setCustomizedOpen(true)
       setRefused({ attempt: refused.attempt + 1, keyMissing: protocolKeyMissing })
@@ -480,7 +604,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     props.onSubmitCredential?.()
     void apply()
   }, [
-    apply, modelFailure, protocolKeyMissing, props.credentialOnly, props.onSubmitCredential, refused.attempt,
+    apply, extraKeyFailure, modelFailure, protocolKeyMissing, props.credentialOnly, props.onSubmitCredential, refused.attempt,
     retryFailure, shownKeyFailure,
   ])
 
@@ -565,6 +689,40 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {shownKeyFailure !== undefined
               && <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
           </div>}
+        {supportsKeyPool
+          && (
+            <div className={styles['field']}>
+              {extraRefs.map((ref, index) => {
+                const value = extraKeyDrafts[ref] ?? ''
+                return (
+                  <ExtraKeyRow
+                    key={ref}
+                    t={t}
+                    refName={ref}
+                    label={t('keyAdditionalLabel').replace('{n}', String(index + 2))}
+                    value={value}
+                    failure={apiKeyFailure(value)}
+                    saved={props.credentialChecks?.[ref]}
+                    disabled={disabled || removedExtraRefs[ref] === true}
+                    removeLabel={t('keyRemoveAdditional').replace('{n}', String(index + 2))}
+                    onChange={changeExtraKey}
+                    onRemove={removeExtraKey}
+                  />
+                )
+              })}
+              <div>
+                <button
+                  type="button"
+                  className={styles['secondaryButton']}
+                  disabled={disabled}
+                  onClick={addExtraKey}
+                >
+                  {t('keyAddAdditional')}
+                </button>
+              </div>
+              <p className={styles['advancedHint']}>{t('keyRotationHint')}</p>
+            </div>
+          )}
         {props.credentialOnly !== true
           && (
             <>

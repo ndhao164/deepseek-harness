@@ -120,6 +120,8 @@ export interface ProviderRow {
   adapterNs: string
   /** The credential reference the resolved profile names, when one does. */
   apiKeyEnv: string | undefined
+  /** Additional credential references the resolved profile declares, in rotation order. */
+  apiKeyEnvs?: readonly string[]
   /** Credential state for {@link apiKeyEnv}, once described. */
   credential: CredentialInfo | undefined
   /**
@@ -204,17 +206,17 @@ export function reasoningLevelChoices(
   return (keys?.list ?? []).map(entry => entry.value).filter((value): value is string => typeof value === 'string')
 }
 
-/** The credential reference a resolved profile names (its `apiKeyEnv` field). */
-function apiKeyEnvOf(
-  namespace: SettingsNamespaceView | undefined,
-  path: readonly string[],
-  schema: SettingsSchemaOperations,
-): string | undefined {
-  if (namespace === undefined) return undefined
-  const profile = schema.getPath(namespace.value, path)
-  if (typeof profile !== 'object' || profile === null) return undefined
-  const ref = (profile as { apiKeyEnv?: unknown }).apiKeyEnv
-  return typeof ref === 'string' && ref.length > 0 ? ref : undefined
+/** Ordered credential references named by a profile: `apiKeyEnv`, then `apiKeyEnvs`, deduplicated. */
+function profileApiKeyRefs(profile: unknown): string[] {
+  if (typeof profile !== 'object' || profile === null) return []
+  const refs: string[] = []
+  const add = (value: unknown): void => {
+    if (typeof value === 'string' && value.length > 0 && !refs.includes(value)) refs.push(value)
+  }
+  add((profile as { apiKeyEnv?: unknown }).apiKeyEnv)
+  const extras = (profile as { apiKeyEnvs?: unknown }).apiKeyEnvs
+  if (Array.isArray(extras)) for (const ref of extras) add(ref)
+  return refs
 }
 
 /** The models settings page controller (one per settings surface). */
@@ -292,12 +294,15 @@ export class ModelsSettingsStore {
         && entry.settingsPath.length > 0
         && this.schema.hasPath(namespace.user, entry.settingsPath)
         && !this.schema.hasPath(namespace.base, entry.settingsPath)
+      const profile = namespace === undefined ? undefined : this.schema.getPath(namespace.value, entry.settingsPath)
+      const keyRefs = entry.provider === 'deepseek-account' ? [] : profileApiKeyRefs(profile)
       return {
         entry,
         configured,
         removable,
         adapterNs: namespace === undefined ? entry.settingsNs : adapterNsOf(namespace, namespaces.get(PI_AI_ADAPTER_NS), this.schema),
-        apiKeyEnv: entry.provider === 'deepseek-account' ? undefined : apiKeyEnvOf(namespace, entry.settingsPath, this.schema),
+        apiKeyEnv: keyRefs[0],
+        apiKeyEnvs: keyRefs.slice(1),
         credential: undefined,
       }
     })
@@ -309,7 +314,9 @@ export class ModelsSettingsStore {
       }
     }
     const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row =>
-      row.apiKeyEnv === undefined ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? []] : [row.apiKeyEnv]))]
+      row.apiKeyEnv === undefined
+        ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? []]
+        : [row.apiKeyEnv, ...row.apiKeyEnvs ?? []]))]
     const credentials: Record<string, CredentialInfo> = {}
     let credentialError: string | null = null
     // credentials.describe accepts at most 64 references per request.
@@ -336,7 +343,7 @@ export class ModelsSettingsStore {
           ...named === undefined ? {} : { credential: named },
           ...derived === undefined ? {} : { derivedCredential: derived },
           ...credentialError === null ? { credentialChecks: Object.fromEntries(
-            (row.apiKeyEnv === undefined ? row.entry.nativeAuth?.env ?? [] : [row.apiKeyEnv])
+            (row.apiKeyEnv === undefined ? row.entry.nativeAuth?.env ?? [] : [row.apiKeyEnv, ...row.apiKeyEnvs ?? []])
               .flatMap((ref) => {
                 const info = credentials[ref]
                 return info === undefined ? [] : [[ref, info] as const]
@@ -379,6 +386,23 @@ export function providerUsable(row: ProviderRow): boolean {
   if (!row.entry.active) return false
   if (row.entry.provider === 'deepseek-account') return row.accountAvailable === true
   if (row.apiKeyEnv === undefined) return true
+  return rowCredentialConfigured(row)
+}
+
+/**
+ * Whether at least one credential reference of a joined row is confirmed
+ * configured. A route with several references stays usable while any one of
+ * them resolves; the single-reference case is unchanged.
+ * @param row - one joined provider row.
+ * @returns true when the row has a confirmed configured key.
+ */
+export function rowCredentialConfigured(row: ProviderRow): boolean {
+  if (row.apiKeyEnv === undefined) return row.credential?.configured === true
+  const checks = row.credentialChecks
+  if (checks !== undefined) {
+    const values = Object.values(checks)
+    if (values.length > 0) return values.some(info => info.configured)
+  }
   return row.credential?.configured === true
 }
 

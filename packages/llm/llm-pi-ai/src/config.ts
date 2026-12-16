@@ -112,6 +112,14 @@ export type {
 export interface PiAiProviderProfile {
   /** Credential reference (environment-variable name) resolved per request through `ctx.credentials`. */
   apiKeyEnv?: string
+  /**
+   * Additional credential references for key rotation, tried in order after
+   * `apiKeyEnv`. Every reference resolves through `ctx.credentials` per
+   * request. An authentication, quota, or rate-limit failure moves the route
+   * to the next configured key; the healthy key stays selected for later
+   * requests.
+   */
+  apiKeyEnvs?: string[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -221,13 +229,15 @@ export interface PiAiProviderProfile {
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
 export interface ResolvedPiAiProviderProfile
-  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes'> {
+  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'apiKeyEnvs' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes'> {
   /** Harness route key and the `Models` collection key (the configuration dict key). */
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
   displayName: string
   /** Validated credential reference, when one is configured. */
   apiKeyEnv?: CredentialRef
+  /** Validated credential references in rotation order; empty when the route uses pi-ai ambient discovery. */
+  apiKeyRefs: readonly CredentialRef[]
   /** Positive finite provider-idle interval after defaulting. */
   streamIdleTimeoutMs: number
   /** Positive request-level base64 image payload bound after defaulting. */
@@ -384,6 +394,7 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
+  apiKeyEnvs: z.array(z.string().role('credential-ref')),
   displayName: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
@@ -571,6 +582,13 @@ export function resolveProfiles(
     // always shown route keys, and a catalog route must not silently rename
     // itself on every configuration surface just because it gained a profile.
     const displayName = source.displayName ?? provider
+    const apiKeyRefs: CredentialRef[] = []
+    const addCredentialRef = (ref: string): void => {
+      const validated = credentialRef(ref)
+      if (!apiKeyRefs.includes(validated)) apiKeyRefs.push(validated)
+    }
+    if (source.apiKeyEnv !== undefined) addCredentialRef(source.apiKeyEnv)
+    for (const ref of source.apiKeyEnvs ?? []) addCredentialRef(ref)
     let catalog: RouteCatalog | undefined
     let piProvider: Provider | undefined
     let catalogError: string | undefined
@@ -593,19 +611,28 @@ export function resolveProfiles(
         ...source.api === undefined ? {} : { api: source.api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         models: catalog.models,
-        namesCredential: source.apiKeyEnv !== undefined,
+        namesCredential: apiKeyRefs.length > 0,
       })
     } catch (error) {
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
+    const {
+      apiKeyEnv: _apiKeyEnv,
+      apiKeyEnvs: _apiKeyEnvs,
+      retryPolicy,
+      models: _models,
+      displayName: _displayName,
+      requestImageMaxBytes,
+      ...rest
+    } = source
     resolved.set(provider, {
       ...rest,
       ...requestImageMaxBytes === undefined ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
-      ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
+      ...apiKeyRefs.length === 0 ? {} : { apiKeyEnv: apiKeyRefs[0] },
+      apiKeyRefs,
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       maxRequestImages,

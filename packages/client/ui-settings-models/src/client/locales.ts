@@ -175,6 +175,10 @@ export const en = {
   onboardingLater: 'Configure later',
   onboardingSave: 'Save and continue',
   onboardingSaving: 'Saving…',
+  keyAddAdditional: 'Add another API key',
+  keyAdditionalLabel: 'API key {n}',
+  keyRemoveAdditional: 'Remove API key {n}',
+  keyRotationHint: 'Keys rotate automatically when one fails with an authentication, quota, or rate-limit error.',
   keyRequired: 'Enter an API key to continue.',
 }
 
@@ -356,6 +360,10 @@ export const zh: { [Key in keyof typeof en]: string } = {
   onboardingLater: '稍后配置',
   onboardingSave: '保存并继续',
   onboardingSaving: '保存中…',
+  keyAddAdditional: '添加另一个 API 密钥',
+  keyAdditionalLabel: 'API 密钥 {n}',
+  keyRemoveAdditional: '移除 API 密钥 {n}',
+  keyRotationHint: '某个密钥出现认证、配额或限流错误时，会自动轮换到下一个密钥。',
   keyRequired: '请输入 API 密钥后继续。',
 }
 
@@ -534,6 +542,10 @@ export const ja = {
   'onboardingLater': '後で設定',
   'onboardingSave': '保存して続ける',
   'onboardingSaving': '保存中…',
+  keyAddAdditional: '別の API キーを追加',
+  keyAdditionalLabel: 'API キー {n}',
+  keyRemoveAdditional: 'API キー {n} を削除',
+  keyRotationHint: '認証、クォータ、レート制限のエラーが発生すると、キーは自動的に切り替わります。',
   'keyRequired': '続けるにはAPIキーを入力してください。',
 } satisfies Record<keyof typeof en, string>
 
@@ -712,6 +724,10 @@ export const es = {
   onboardingLater: 'Configurar más tarde',
   onboardingSave: 'Guardar y continuar',
   onboardingSaving: 'Guardando…',
+  keyAddAdditional: 'Añadir otra clave de API',
+  keyAdditionalLabel: 'Clave de API {n}',
+  keyRemoveAdditional: 'Eliminar la clave de API {n}',
+  keyRotationHint: 'Las claves rotan automáticamente cuando una falla por autenticación, cuota o límite de velocidad.',
   keyRequired: 'Ingrese una clave API para continuar.',
 } satisfies Record<keyof typeof en, string>
 
@@ -890,6 +906,10 @@ export const fr = {
   onboardingLater: 'Configurer plus tard',
   onboardingSave: 'Enregistrer et continuer',
   onboardingSaving: 'Sauvegarde…',
+  keyAddAdditional: 'Ajouter une autre clé API',
+  keyAdditionalLabel: 'Clé API {n}',
+  keyRemoveAdditional: 'Supprimer la clé API {n}',
+  keyRotationHint: "Les clés permutent automatiquement lorsqu'une échoue pour authentification, quota ou limitation de débit.",
   keyRequired: 'Entrez une clé API pour continuer.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1068,6 +1088,10 @@ export const de = {
   onboardingLater: 'Später konfigurieren',
   onboardingSave: 'Speichern und fortfahren',
   onboardingSaving: 'Speichern…',
+  keyAddAdditional: 'Weiteren API-Schlüssel hinzufügen',
+  keyAdditionalLabel: 'API-Schlüssel {n}',
+  keyRemoveAdditional: 'API-Schlüssel {n} entfernen',
+  keyRotationHint: 'Schlüssel wechseln automatisch, wenn einer wegen Authentifizierung, Kontingent oder Ratenbegrenzung fehlschlägt.',
   keyRequired: 'Geben Sie einen API-Schlüssel ein, um fortzufahren.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1246,6 +1270,10 @@ export const ru = {
   onboardingLater: 'Настроить позже',
   onboardingSave: 'Сохранить и продолжить',
   onboardingSaving: 'Сохранение…',
+  keyAddAdditional: 'Добавить ещё один ключ API',
+  keyAdditionalLabel: 'Ключ API {n}',
+  keyRemoveAdditional: 'Удалить ключ API {n}',
+  keyRotationHint: 'Ключи автоматически сменяются, если один из них получает ошибку аутентификации, квоты или ограничения частоты.',
   keyRequired: 'Введите ключ API, чтобы продолжить.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1424,5 +1452,9 @@ export const pt = {
   onboardingLater: 'Configurar mais tarde',
   onboardingSave: 'Salvar e continuar',
   onboardingSaving: 'Salvando…',
+  keyAddAdditional: 'Adicionar outra chave de API',
+  keyAdditionalLabel: 'Chave de API {n}',
+  keyRemoveAdditional: 'Remover a chave de API {n}',
+  keyRotationHint: 'As chaves são rotacionadas automaticamente quando uma falha por autenticação, cota ou limite de taxa.',
   keyRequired: 'Insira uma chave de API para continuar.',
 } satisfies Record<keyof typeof en, string>

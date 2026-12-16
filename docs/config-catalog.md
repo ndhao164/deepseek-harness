@@ -2968,6 +2968,14 @@ export interface Config {
 export interface PiAiProviderProfile {
   /** Credential reference (environment-variable name) resolved per request through `ctx.credentials`. */
   apiKeyEnv?: string
+  /**
+   * Additional credential references for key rotation, tried in order after
+   * `apiKeyEnv`. Every reference resolves through `ctx.credentials` per
+   * request. An authentication, quota, or rate-limit failure moves the route
+   * to the next configured key; the healthy key stays selected for later
+   * requests.
+   */
+  apiKeyEnvs?: string[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**

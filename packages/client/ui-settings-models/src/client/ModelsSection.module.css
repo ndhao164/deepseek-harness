@@ -1106,6 +1106,21 @@ select.input {
   position: relative;
 }
 
+.keyRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keyRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.keyRow .iconButton {
+  flex: none;
+}
+
 /* Read-only saved key: as tall as the input it alternates with, so entering
    and leaving the input moves nothing below the field. */
 .keyDisplay {
