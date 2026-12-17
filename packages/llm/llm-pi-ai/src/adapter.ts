@@ -60,6 +60,7 @@ import type {
   ReasoningEffortId as ReasoningEffortIdType,
   ResolvedRetryPolicy,
   StreamChunk,
+  TokenUsage,
   ToolSchema,
 } from '@deepseek-ai/dsh-llm'
 import type { AttachmentStore, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -151,6 +152,30 @@ export interface PiAiAdapterOptions {
    * conversation report them again.
    */
   onThinkingOmitted?: (detail: { provider: string; model: string; count: number }) => void
+  /**
+   * Observe one completed model stream for local usage accounting. The record
+   * never contains prompt text or credentials; callback failures do not affect
+   * the stream.
+   */
+  onUsage?: (sample: LlmUsageSample) => void
+}
+
+/** One completed model stream's provider, timing, token usage, and terminal outcome. */
+export interface LlmUsageSample {
+  /** Route key selected for the call. */
+  provider: string
+  /** Model id selected for the call. */
+  model: string
+  /** UTC start timestamp, ISO-8601. */
+  startedAt: string
+  /** Wall-clock stream duration in milliseconds. */
+  durationMs: number
+  /** Final usage chunk reported by the provider, when one arrived. */
+  usage?: TokenUsage
+  /** Terminal finish reason kind, when one arrived. */
+  outcome?: string
+  /** Failure code of an error finish or thrown adapter failure, when one occurred. */
+  failureCode?: string
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -464,12 +489,49 @@ export class PiAiAdapter extends LlmAdapter {
     const snapshot = this.current()
     return Promise.resolve({
       model: this.modelInfo(snapshot, provider, model),
-      stream: options => this.streamWithSnapshot(options, snapshot),
+      stream: options => this.observeStream(options, snapshot),
     })
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    return this.streamWithSnapshot(options, this.current())
+    return this.observeStream(options, this.current())
+  }
+
+  /** Observe the terminal usage and outcome of one stream without altering its chunks. */
+  private async * observeStream(options: GenerateOptions, snapshot: PiAiSnapshot): AsyncIterable<StreamChunk> {
+    const startedAt = new Date().toISOString()
+    const started = Date.now()
+    let usage: TokenUsage | undefined
+    let outcome: string | undefined
+    let failureCode: string | undefined
+    try {
+      for await (const chunk of this.streamWithSnapshot(options, snapshot)) {
+        if (chunk.type === 'usage') usage = chunk.usage
+        if (chunk.type === 'finish') {
+          outcome = chunk.reason.kind
+          if (chunk.reason.kind === 'error') failureCode = chunk.reason.failure.code
+        }
+        yield chunk
+      }
+    } catch (error: unknown) {
+      failureCode = error instanceof LlmError ? error.code : 'UNKNOWN'
+      throw error
+    } finally {
+      try {
+        this.config.onUsage?.({
+          provider: options.provider,
+          model: options.model,
+          startedAt,
+          durationMs: Date.now() - started,
+          ...usage === undefined ? {} : { usage },
+          ...outcome === undefined ? {} : { outcome },
+          ...failureCode === undefined ? {} : { failureCode },
+        })
+      } catch (observationError: unknown) {
+        // Usage accounting is diagnostic only and must not fail the model stream.
+        void observationError
+      }
+    }
   }
 
   /** Resolve the keys one call may rotate through; a single undefined entry means ambient auth. */

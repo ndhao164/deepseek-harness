@@ -4,6 +4,7 @@ import LlmRuntime from '@deepseek-ai/dsh-llm'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { resolveProfiles, type PiAiProviderProfile } from '../src/config.ts'
 import { assemble } from './assemble.ts'
+import { memoryAuth } from './auth-double.ts'
 import { closeMockServers, mockServer, textEvents } from './mock-server.ts'
 
 afterEach(async () => {
@@ -164,5 +165,32 @@ describe('provider key rotation', () => {
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'MISSING_CREDENTIAL' } })
     expect(server.requests).toHaveLength(0)
+  })
+
+  it('reports one usage sample for a completed stream without exposing credentials', async () => {
+    vi.stubEnv('PI_TEST_KEY', 'test-key')
+    const server = await mockServer([{ events: textEvents }])
+    const samples: LlmPiAi.LlmUsageSample[] = []
+    const adapter = new LlmPiAi.PiAiAdapter({
+      profiles: () => resolveProfiles({ deepseek: { apiKeyEnv: 'PI_TEST_KEY', baseURL: server.url } }),
+      resolveApiKey: () => Promise.resolve('test-key'),
+      auth: memoryAuth(),
+      onUsage: (sample) => { samples.push(sample) },
+    })
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    ctx.llm.registerAdapter(['deepseek'], adapter)
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(samples).toHaveLength(1)
+    expect(samples[0]).toMatchObject({
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      outcome: 'stop',
+      usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 },
+    })
+    expect(samples[0]?.durationMs).toBeGreaterThanOrEqual(0)
+    expect(JSON.stringify(samples[0])).not.toContain('test-key')
   })
 })

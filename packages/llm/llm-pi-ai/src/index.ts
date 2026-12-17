@@ -79,6 +79,9 @@ import type {} from '@deepseek-ai/dsh-settings'
 
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
@@ -88,6 +91,7 @@ import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigu
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
+import type { LlmUsageSample } from './adapter.ts'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
@@ -102,6 +106,7 @@ import type { PiAiRequestHeaderContext } from './types.ts'
 
 export { PiAiAdapter } from './adapter.ts'
 export type { PiAiAdapterOptions } from './adapter.ts'
+export type { LlmUsageSample } from './adapter.ts'
 export type { PiAiRequestHeaderContext } from './types.ts'
 export { Config } from './config.ts'
 export type {
@@ -341,6 +346,23 @@ export function apply(ctx: Context, config: Config): void {
   // through `ctx` per call, so they stay correct across the collection rebuilds
   // a configuration change causes, and a sign-in survives one.
   const auth = { credentials: credentialStoreFrom(ctx), authContext: authContextFrom(ctx) }
+  const usageHome = launchEnvironmentOf(ctx).get('DSH_HOME')?.value
+    ?? process.env['DSH_HOME']
+    ?? join(homedir(), '.dsh')
+  const usageLogPath = join(usageHome, 'storages', 'llm-usage.jsonl')
+  const recordUsage = (sample: LlmUsageSample): void => {
+    // Keep unit-test fixtures from writing into the developer's live usage log.
+    if (process.env['VITEST'] !== undefined) return
+    try {
+      mkdirSync(dirname(usageLogPath), { recursive: true })
+      appendFileSync(usageLogPath, `${JSON.stringify(sample)}\n`, 'utf8')
+    } catch (usageError: unknown) {
+      ctx.logger.warn(
+        `llm-pi-ai: could not append usage log ${usageLogPath}:`
+        + ` ${usageError instanceof Error ? usageError.message : String(usageError)}`,
+      )
+    }
+  }
   const adapter = new PiAiAdapter({
     profiles,
     resolveApiKey,
@@ -362,6 +384,7 @@ export function apply(ctx: Context, config: Config): void {
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
     },
+    onUsage: recordUsage,
   })
   // Independent of the route set: signing in is what makes a route worth
   // adding, so the flows are offered before any profile names their provider.
