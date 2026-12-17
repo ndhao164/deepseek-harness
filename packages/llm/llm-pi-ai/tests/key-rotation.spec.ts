@@ -94,6 +94,20 @@ describe('provider key rotation', () => {
     ])
   })
 
+  it('rotates past a 502 bad gateway to the next key without waiting for retry backoff', async () => {
+    vi.stubEnv('PI_KEY_A', 'key-a')
+    vi.stubEnv('PI_KEY_B', 'key-b')
+    const server = await mockServer([
+      rejected(502, 'Bad gateway. Please try again later.'),
+      { events: textEvents },
+    ])
+    const ctx = await harness(server.url)
+
+    const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(server.headers.map(headers => headers.authorization)).toEqual(['Bearer key-a', 'Bearer key-b'])
+  })
+
   it('cycles from the next key on later calls when every key is rejected', async () => {
     vi.stubEnv('PI_KEY_A', 'key-a')
     vi.stubEnv('PI_KEY_B', 'key-b')

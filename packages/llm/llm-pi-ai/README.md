@@ -35,7 +35,7 @@ Choose this adapter when the same composition serves several providers, when a r
 
 ### Configure provider routes
 
-Each profile may set a `retryPolicy`; omission uses normal mode with five retries. `apiKeyEnv` is a credential reference resolved per request through the harness credential seam, so no secret enters the configuration file; a reference that resolves to nothing fails the request with `MISSING_CREDENTIAL`. Omitting it leaves the route configured-but-keyless, which for an installed catalog route defers to pi-ai's provider-native ambient discovery. `apiKeyEnvs` adds more credential references in rotation order after `apiKeyEnv`: a key that resolves to an unusable value is skipped while another key works, an authentication, quota, or rate-limit failure before any output moves the route to the next key, and the key that succeeds stays selected until it fails. When no reference resolves, the request fails with `MISSING_CREDENTIAL` before any network call.
+Each profile may set a `retryPolicy`; omission uses normal mode with five retries. `apiKeyEnv` is a credential reference resolved per request through the harness credential seam, so no secret enters the configuration file; a reference that resolves to nothing fails the request with `MISSING_CREDENTIAL`. Omitting it leaves the route configured-but-keyless, which for an installed catalog route defers to pi-ai's provider-native ambient discovery. `apiKeyEnvs` adds more credential references in rotation order after `apiKeyEnv`: a key that resolves to an unusable value is skipped while another key works, an authentication, quota, rate-limit, or server/gateway failure (including HTTP 502) before any output moves the route to the next key, and the key that succeeds stays selected until it fails. When no reference resolves, the request fails with `MISSING_CREDENTIAL` before any network call.
 
 The Models page create card and editor for a custom model API expose this key pool through **Add another API key**: each added field stores its key under the next `<ROUTE>_API_KEY_N` reference and writes the ordered references into `apiKeyEnvs`. Removing an added field removes its reference on Apply and deletes the page-managed stored credential.
 
@@ -84,7 +84,7 @@ The Models page create card and editor for a custom model API expose this key po
 | Field | Default | Meaning |
 |---|---|---|
 | `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
-| `apiKeyEnvs` | absent | Additional credential references tried in order after `apiKeyEnv` on authentication, quota, or rate-limit failures |
+| `apiKeyEnvs` | absent | Additional credential references tried in order after `apiKeyEnv` on authentication, quota, rate-limit, or server/gateway failures |
 | `displayName` | provider name | Label shown by selector surfaces |
 | `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
 | `baseURL` | catalog endpoint | Endpoint of every model on the route |

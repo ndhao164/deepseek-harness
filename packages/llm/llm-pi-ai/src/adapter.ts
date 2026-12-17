@@ -181,11 +181,11 @@ function profileOptions(
   }
 }
 
-/** Failure codes that identify the credential's account rather than the request payload. */
-const KEY_ROTATION_CODES: ReadonlySet<string> = new Set(['AUTH', 'QUOTA', 'RATE_LIMIT', 'INVALID_CREDENTIAL'])
+/** Failure codes that identify the credential's account or an upstream availability failure. */
+const KEY_ROTATION_CODES: ReadonlySet<string> = new Set(['AUTH', 'QUOTA', 'RATE_LIMIT', 'INVALID_CREDENTIAL', 'SERVER'])
 
-/** HTTP statuses that identify a credential's account rather than the request payload. */
-const KEY_ROTATION_STATUSES: ReadonlySet<number> = new Set([401, 402, 403, 429])
+/** HTTP statuses that identify a credential's account or an upstream availability failure. */
+const KEY_ROTATION_STATUSES: ReadonlySet<number> = new Set([401, 402, 403, 429, 502])
 
 /** Whether one provider failure should move the route to its next configured credential. */
 function rotatesCredential(failure: Pick<LlmFailure, 'code' | 'status'>): boolean {
