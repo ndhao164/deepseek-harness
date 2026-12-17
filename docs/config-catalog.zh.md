@@ -2987,6 +2987,13 @@ export interface PiAiProviderProfile {
    * requests.
    */
   apiKeyEnvs?: string[]
+  /**
+   * Ordered provider/model fallback targets tried after every credential of
+   * this route fails with a rotation-eligible failure before any output.
+   * Each candidate names a route and model already declared in the same
+   * adapter snapshot.
+   */
+  fallbackModels?: PiAiFallbackModel[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -3092,6 +3099,14 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
+}
+
+/** One provider/model fallback target for a pi-ai route. */
+export interface PiAiFallbackModel {
+  /** Route key of the fallback provider in the same adapter snapshot. */
+  provider: string
+  /** Model id served by that fallback route. */
+  model: string
 }
 
 /** One configured model entry: an id plus the catalog fields it overrides. */

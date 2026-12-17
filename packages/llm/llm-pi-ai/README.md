@@ -39,6 +39,8 @@ Each profile may set a `retryPolicy`; omission uses normal mode with five retrie
 
 The Models page create card and editor for a custom model API expose this key pool through **Add another API key**: each added field stores its key under the next `<ROUTE>_API_KEY_N` reference and writes the ordered references into `apiKeyEnvs`. Removing an added field removes its reference on Apply and deletes the page-managed stored credential.
 
+`fallbackModels` adds ordered `{ provider, model }` targets tried after every key of this route fails with a rotation-eligible failure before any output. Candidates must name routes visible in the same adapter snapshot; each route is visited at most once per request to prevent cycles.
+
 ```yaml
 - name: '@deepseek-ai/dsh-llm-pi-ai'
   config:
@@ -85,6 +87,7 @@ The Models page create card and editor for a custom model API expose this key po
 |---|---|---|
 | `apiKeyEnv` | absent | Credential reference resolved per request; omission defers to pi-ai ambient discovery |
 | `apiKeyEnvs` | absent | Additional credential references tried in order after `apiKeyEnv` on authentication, quota, rate-limit, or server/gateway failures |
+| `fallbackModels` | absent | Ordered `{ provider, model }` fallback routes tried after this route's key pool is exhausted before any output |
 | `displayName` | provider name | Label shown by selector surfaces |
 | `api` | catalog protocol | Wire protocol; only needed for routes the catalog does not supply |
 | `baseURL` | catalog endpoint | Endpoint of every model on the route |

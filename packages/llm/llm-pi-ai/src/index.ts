@@ -112,6 +112,7 @@ export { Config } from './config.ts'
 export type {
   Options,
   PiAiCompatProfile,
+  PiAiFallbackModel,
   PiAiModality,
   PiAiModelOverride,
   PiAiModelProfile,

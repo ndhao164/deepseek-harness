@@ -58,6 +58,8 @@ function main() {
   const htmlPath = argValue(argv, '--html') ?? path.join(home, 'usage-dashboard.html')
   const pricesPath = argValue(argv, '--prices') ?? path.join(home, 'usage-prices.json')
   const since = argValue(argv, '--since')
+  const maxTokens = argValue(argv, '--max-tokens') === undefined ? undefined : Number(argValue(argv, '--max-tokens'))
+  const maxCost = argValue(argv, '--max-cost') === undefined ? undefined : Number(argValue(argv, '--max-cost'))
   const samples = []
   if (fs.existsSync(logPath)) {
     for (const line of fs.readFileSync(logPath, 'utf8').split(/\r?\n/)) {
@@ -97,6 +99,16 @@ function main() {
     return { ...row, cost }
   })
   const dayRows = [...byDay.values()].sort((left, right) => right.day.localeCompare(left.day))
+  const totalCost = providerRows.every(row => row.cost === undefined)
+    ? undefined
+    : providerRows.reduce((sum, row) => sum + (row.cost ?? 0), 0)
+  const budgetWarnings = []
+  if (maxTokens !== undefined && totals.total > maxTokens) {
+    budgetWarnings.push(`token budget exceeded: ${totals.total} > ${maxTokens}`)
+  }
+  if (maxCost !== undefined && totalCost !== undefined && totalCost > maxCost) {
+    budgetWarnings.push(`cost budget exceeded: $${totalCost.toFixed(4)} > $${maxCost.toFixed(4)}`)
+  }
 
   console.log(`usage log: ${logPath}`)
   console.log(`requests=${totals.requests} errors=${totals.errors} input=${totals.input} output=${totals.output} total=${totals.total}`)
@@ -104,6 +116,7 @@ function main() {
     const avg = row.requests === 0 ? 0 : Math.round(row.durationMs / row.requests)
     console.log(`  ${row.key.padEnd(48)} req=${row.requests} err=${row.errors} tokens=${row.total} avgMs=${avg} cost=${formatCost(row.cost)}`)
   }
+  for (const warning of budgetWarnings) console.log(`  WARNING: ${warning}`)
 
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -119,6 +132,7 @@ th:first-child,td:first-child{text-align:left}tr:last-child td{border-bottom:0}.
 </style></head><body><main>
 <h1>DSH Usage Dashboard</h1>
 <div class="meta">generated ${escapeHtml(new Date().toISOString())} · log ${escapeHtml(logPath)}${since === undefined ? '' : ` · since ${escapeHtml(since)}`}</div>
+${budgetWarnings.length === 0 ? '' : `<p class="err"><b>Budget warning:</b> ${escapeHtml(budgetWarnings.join('; '))}</p>`}
 <div class="cards">
 <div class="card">Requests<b>${formatNumber(totals.requests)}</b></div>
 <div class="card">Errors<b class="${totals.errors > 0 ? 'err' : ''}">${formatNumber(totals.errors)}</b></div>
@@ -138,6 +152,7 @@ ${dayRows.length === 0 ? '<tr><td colspan="4">No usage recorded yet.</td></tr>' 
   fs.mkdirSync(path.dirname(htmlPath), { recursive: true })
   fs.writeFileSync(htmlPath, html, 'utf8')
   console.log(`dashboard: ${htmlPath}`)
+  if (budgetWarnings.length > 0) process.exitCode = 2
 }
 
 try {

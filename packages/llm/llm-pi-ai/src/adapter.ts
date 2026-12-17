@@ -549,6 +549,7 @@ export class PiAiAdapter extends LlmAdapter {
   private async * streamWithSnapshot(
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
+    visited: ReadonlySet<string> = new Set(),
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -560,6 +561,11 @@ export class PiAiAdapter extends LlmAdapter {
     // the one it started with and the next call picks up the new one.
     const profile = this.profileOf(snapshot, options.provider)
     const model = this.modelOf(snapshot, options.provider, options.model)
+    const chain = new Set(visited)
+    chain.add(`${options.provider}/${options.model}`)
+    const fallbackCandidates = (profile.fallbackModels ?? []).filter(candidate =>
+      !chain.has(`${candidate.provider}/${candidate.model}`))
+    const hasFallback = fallbackCandidates.length > 0
     const updates = conversationUpdates(model)
     // pi-ai collapses Anthropic tool updates without an initially active declaration.
     const tools = options.tools ?? []
@@ -669,10 +675,10 @@ export class PiAiAdapter extends LlmAdapter {
               }
               pending.push(chunk)
               if (chunk.type === 'finish') {
-                if (mayRotate && chunk.reason.kind === 'error' && rotatesCredential(chunk.reason.failure)) {
+                if ((mayRotate || hasFallback) && chunk.reason.kind === 'error' && rotatesCredential(chunk.reason.failure)) {
                   // Nothing has reached the caller yet: discard this attempt and try the next key.
                   lastFailure = LlmError.fromFailure(chunk.reason.failure)
-                  this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+                  if (mayRotate) this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
                   rotated = true
                   break
                 }
@@ -706,11 +712,12 @@ export class PiAiAdapter extends LlmAdapter {
           if (options.signal?.aborted) {
             throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
           }
-          if (mayRotate && error instanceof LlmError && rotatesCredential(error.failure)) {
-            this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+          if ((mayRotate || hasFallback) && error instanceof LlmError && rotatesCredential(error.failure)) {
+            if (mayRotate) this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
             if (!committed) {
               lastFailure = error
-              continue
+              if (mayRotate) continue
+              break
             }
             throw error
           }
@@ -718,6 +725,29 @@ export class PiAiAdapter extends LlmAdapter {
         } finally {
           consumer.abort('pi-ai stream consumer stopped')
         }
+      }
+      if (fallbackCandidates.length > 0) {
+        let fallbackFailure = lastFailure
+        for (const candidate of fallbackCandidates) {
+          try {
+            yield* this.streamWithSnapshot(
+              { ...options, provider: candidate.provider, model: candidate.model },
+              snapshot,
+              chain,
+            )
+            return
+          } catch (fallbackError: unknown) {
+            if (fallbackError instanceof LlmError
+              && (rotatesCredential(fallbackError.failure)
+                || fallbackError.code === 'NO_ADAPTER'
+                || fallbackError.code === 'UNKNOWN_MODEL')) {
+              fallbackFailure = fallbackError
+              continue
+            }
+            throw fallbackError
+          }
+        }
+        throw fallbackFailure ?? new LlmError('pi-ai stream failed on every configured credential and fallback', 'PI_AI_ERROR')
       }
       throw lastFailure ?? new LlmError('pi-ai stream failed on every configured credential', 'PI_AI_ERROR')
     } catch (error: unknown) {

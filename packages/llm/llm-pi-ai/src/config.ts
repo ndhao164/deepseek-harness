@@ -120,6 +120,13 @@ export interface PiAiProviderProfile {
    * requests.
    */
   apiKeyEnvs?: string[]
+  /**
+   * Ordered provider/model fallback targets tried after every credential of
+   * this route fails with a rotation-eligible failure before any output.
+   * Each candidate names a route and model already declared in the same
+   * adapter snapshot.
+   */
+  fallbackModels?: PiAiFallbackModel[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -225,6 +232,14 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
+}
+
+/** One provider/model fallback target for a pi-ai route. */
+export interface PiAiFallbackModel {
+  /** Route key of the fallback provider in the same adapter snapshot. */
+  provider: string
+  /** Model id served by that fallback route. */
+  model: string
 }
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
@@ -395,6 +410,10 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
   apiKeyEnvs: z.array(z.string().role('credential-ref')),
+  fallbackModels: z.array(z.object({
+    provider: z.string().required(),
+    model: z.string().required(),
+  })),
   displayName: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
@@ -532,6 +551,11 @@ export function resolveProfiles(
       throw new Error(`llm-pi-ai: provider "${provider}" has an empty displayName`)
     }
     assertValidHeaders(provider, source.headers)
+    for (const [index, candidate] of (source.fallbackModels ?? []).entries()) {
+      if (candidate.provider.length === 0 || candidate.model.length === 0) {
+        throw new Error(`llm-pi-ai: provider "${provider}" fallbackModels[${index}] needs a non-empty provider and model`)
+      }
+    }
     const streamIdleTimeoutMs = source.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS
     if (!Number.isFinite(streamIdleTimeoutMs)
       || streamIdleTimeoutMs <= 0

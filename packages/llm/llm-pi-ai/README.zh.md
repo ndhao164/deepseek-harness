@@ -39,6 +39,8 @@ kind: "package-reference"
 
 模型页的自定义模型 API 创建卡片和编辑器通过**添加另一个 API 密钥**提供这一密钥池：每个新增字段都会把密钥保存到下一个 `<ROUTE>_API_KEY_N` 引用下，并将有序引用写入 `apiKeyEnvs`。删除新增字段会在保存时移除对应引用，并删除由页面管理的已存凭据。
 
+`fallbackModels` 按顺序声明 `{ provider, model }` 后备目标：当该路由的全部密钥在任何输出之前都以可轮换失败耗尽时尝试它们。候选必须指向同一适配器快照中的路由；每次请求中每条路由最多访问一次，以防循环。
+
 ```yaml
 - name: '@deepseek-ai/dsh-llm-pi-ai'
   config:
@@ -85,6 +87,7 @@ kind: "package-reference"
 |---|---|---|
 | `apiKeyEnv` | 无 | 按请求解析的凭据引用；省略时交由 pi-ai 环境发现 |
 | `apiKeyEnvs` | 无 | 在 `apiKeyEnv` 之后按顺序尝试的额外凭据引用，在认证、配额、限流或服务器/网关失败时切换 |
+| `fallbackModels` | 无 | 该路由密钥池在任何输出之前耗尽后按顺序尝试的 `{ provider, model }` 后备路由 |
 | `displayName` | 提供方名 | 选择器界面显示的标签 |
 | `api` | 目录协议 | 协议格式；仅目录不提供的路由需要 |
 | `baseURL` | 目录端点 | 路由上所有模型的端点 |

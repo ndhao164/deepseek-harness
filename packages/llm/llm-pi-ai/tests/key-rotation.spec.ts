@@ -193,4 +193,35 @@ describe('provider key rotation', () => {
     expect(samples[0]?.durationMs).toBeGreaterThanOrEqual(0)
     expect(JSON.stringify(samples[0])).not.toContain('test-key')
   })
+
+  it('falls back to a configured provider/model after the primary key pool is exhausted', async () => {
+    vi.stubEnv('PI_KEY_A', 'key-a')
+    vi.stubEnv('PI_KEY_B', 'key-b')
+    const server = await mockServer([
+      rejected(401, 'invalid api key'),
+      { events: textEvents },
+    ])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        primary: {
+          apiKeyEnv: 'PI_KEY_A',
+          api: 'openai-completions',
+          baseURL: server.url,
+          models: [{ id: 'm' }],
+          fallbackModels: [{ provider: 'backup', model: 'm' }],
+        },
+        backup: {
+          apiKeyEnv: 'PI_KEY_B',
+          api: 'openai-completions',
+          baseURL: server.url,
+          models: [{ id: 'm' }],
+        },
+      },
+    })
+    const result = await assemble(ctx, { provider: 'primary', model: 'm', messages: [] })
+    expect(result.finish).toEqual({ kind: 'stop' })
+    expect(server.headers.map(headers => headers.authorization)).toEqual(['Bearer key-a', 'Bearer key-b'])
+  })
 })
