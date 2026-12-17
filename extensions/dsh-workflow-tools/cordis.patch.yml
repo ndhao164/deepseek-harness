@@ -1,0 +1,3 @@
+- insert:
+    - id: workflow-tools
+      name: dsh-workflow-tools

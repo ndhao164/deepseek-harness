@@ -1,0 +1,21 @@
+{
+  "name": "dsh-workflow-tools",
+  "version": "1.0.0",
+  "description": "Local DSH workflow tools: usage summary, activity digest, and budget check over the local LLM usage log.",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml"
+  ],
+  "license": "MIT"
+}
