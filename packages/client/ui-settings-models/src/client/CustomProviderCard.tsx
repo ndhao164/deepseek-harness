@@ -174,6 +174,8 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const [models, setModels] = useState<readonly ModelDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<{ readonly ok: boolean; readonly text: string } | undefined>(undefined)
   useEffect(() => { onBusyChange?.(busy || listBusy) }, [busy, listBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
   /**
@@ -307,6 +309,22 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     else setRefused({ attempt: refused.attempt + 1, unmet })
   }, [create, ready, refused.attempt, unmet])
 
+  const testConnection = useCallback((): void => {
+    if (normalizedBaseURL.length === 0 || baseUrlInvalid || keyFailure !== undefined || extraKeyFailure !== undefined) return
+    setTesting(true)
+    setTestResult(undefined)
+    void operations.discoverModels(NS, {
+      settingsNs: NS,
+      baseURL: normalizedBaseURL,
+      api: protocol,
+      ...probeKey === undefined ? {} : { apiKey: probeKey },
+    }).then((outcome) => {
+      setTestResult(outcome.kind === 'found'
+        ? { ok: true, text: t('testConnectionOk').replace('{count}', String(outcome.models.length)) }
+        : { ok: false, text: outcome.message })
+    }).finally(() => { setTesting(false) })
+  }, [baseUrlInvalid, extraKeyFailure, keyFailure, normalizedBaseURL, operations, probeKey, protocol, t])
+
   return (
     <div ref={card} className={styles['editor']} data-footer-note={failure !== undefined || undefined}>
       {/* The two names of the route sit side by side, as do the protocol and
@@ -419,6 +437,20 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           </button>
         </div>
         <p className={styles['advancedHint']}>{t('keyRotationHint')}</p>
+        <div>
+          <button
+            type="button"
+            className={styles['secondaryButton']}
+            disabled={disabled || testing || normalizedBaseURL.length === 0 || baseUrlInvalid
+              || keyFailure !== undefined || extraKeyFailure !== undefined}
+            onClick={testConnection}
+          >
+            {t(testing ? 'testingConnection' : 'testConnection')}
+          </button>
+        </div>
+        {testResult === undefined
+          ? null
+          : <p className={styles[testResult.ok ? 'savedNotice' : 'error']}>{testResult.text}</p>}
       </div>
       <ModelListEditor
         models={models}

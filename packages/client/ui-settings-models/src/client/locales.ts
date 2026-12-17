@@ -179,6 +179,9 @@ export const en = {
   keyAdditionalLabel: 'API key {n}',
   keyRemoveAdditional: 'Remove API key {n}',
   keyRotationHint: 'Keys rotate automatically when one fails with an authentication, quota, or rate-limit error.',
+  testConnection: 'Test connection',
+  testingConnection: 'Testing…',
+  testConnectionOk: 'Connection OK — found {count} models',
   keyRequired: 'Enter an API key to continue.',
 }
 
@@ -364,6 +367,9 @@ export const zh: { [Key in keyof typeof en]: string } = {
   keyAdditionalLabel: 'API 密钥 {n}',
   keyRemoveAdditional: '移除 API 密钥 {n}',
   keyRotationHint: '某个密钥出现认证、配额或限流错误时，会自动轮换到下一个密钥。',
+  testConnection: '测试连接',
+  testingConnection: '测试中…',
+  testConnectionOk: '连接成功 — 找到 {count} 个模型',
   keyRequired: '请输入 API 密钥后继续。',
 }
 
@@ -546,6 +552,9 @@ export const ja = {
   keyAdditionalLabel: 'API キー {n}',
   keyRemoveAdditional: 'API キー {n} を削除',
   keyRotationHint: '認証、クォータ、レート制限のエラーが発生すると、キーは自動的に切り替わります。',
+  testConnection: '接続をテスト',
+  testingConnection: 'テスト中…',
+  testConnectionOk: '接続 OK — {count} 個のモデルが見つかりました',
   'keyRequired': '続けるにはAPIキーを入力してください。',
 } satisfies Record<keyof typeof en, string>
 
@@ -728,6 +737,9 @@ export const es = {
   keyAdditionalLabel: 'Clave de API {n}',
   keyRemoveAdditional: 'Eliminar la clave de API {n}',
   keyRotationHint: 'Las claves rotan automáticamente cuando una falla por autenticación, cuota o límite de velocidad.',
+  testConnection: 'Probar conexión',
+  testingConnection: 'Probando…',
+  testConnectionOk: 'Conexión correcta — se encontraron {count} modelos',
   keyRequired: 'Ingrese una clave API para continuar.',
 } satisfies Record<keyof typeof en, string>
 
@@ -910,6 +922,9 @@ export const fr = {
   keyAdditionalLabel: 'Clé API {n}',
   keyRemoveAdditional: 'Supprimer la clé API {n}',
   keyRotationHint: "Les clés permutent automatiquement lorsqu'une échoue pour authentification, quota ou limitation de débit.",
+  testConnection: 'Tester la connexion',
+  testingConnection: 'Test en cours…',
+  testConnectionOk: 'Connexion OK — {count} modèles trouvés',
   keyRequired: 'Entrez une clé API pour continuer.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1092,6 +1107,9 @@ export const de = {
   keyAdditionalLabel: 'API-Schlüssel {n}',
   keyRemoveAdditional: 'API-Schlüssel {n} entfernen',
   keyRotationHint: 'Schlüssel wechseln automatisch, wenn einer wegen Authentifizierung, Kontingent oder Ratenbegrenzung fehlschlägt.',
+  testConnection: 'Verbindung testen',
+  testingConnection: 'Wird getestet…',
+  testConnectionOk: 'Verbindung OK — {count} Modelle gefunden',
   keyRequired: 'Geben Sie einen API-Schlüssel ein, um fortzufahren.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1274,6 +1292,9 @@ export const ru = {
   keyAdditionalLabel: 'Ключ API {n}',
   keyRemoveAdditional: 'Удалить ключ API {n}',
   keyRotationHint: 'Ключи автоматически сменяются, если один из них получает ошибку аутентификации, квоты или ограничения частоты.',
+  testConnection: 'Проверить подключение',
+  testingConnection: 'Проверка…',
+  testConnectionOk: 'Подключение OK — найдено моделей: {count}',
   keyRequired: 'Введите ключ API, чтобы продолжить.',
 } satisfies Record<keyof typeof en, string>
 
@@ -1456,5 +1477,8 @@ export const pt = {
   keyAdditionalLabel: 'Chave de API {n}',
   keyRemoveAdditional: 'Remover a chave de API {n}',
   keyRotationHint: 'As chaves são rotacionadas automaticamente quando uma falha por autenticação, cota ou limite de taxa.',
+  testConnection: 'Testar conexão',
+  testingConnection: 'Testando…',
+  testConnectionOk: 'Conexão OK — {count} modelos encontrados',
   keyRequired: 'Insira uma chave de API para continuar.',
 } satisfies Record<keyof typeof en, string>

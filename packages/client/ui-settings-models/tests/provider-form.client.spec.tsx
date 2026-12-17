@@ -1412,6 +1412,24 @@ describe('hand-declared providers', () => {
     expect(screen.getByLabelText(en.keyAdditionalLabel.replace('{n}', '2'))).toBeTruthy()
   })
 
+  it('tests the custom provider connection from the create card', async () => {
+    const discover = vi.fn(() => Promise.resolve(ok([{ id: 'm', name: 'm' }])))
+    mountCard({}, { discover })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key' } })
+    fireEvent.click(screen.getByRole('button', { name: en.testConnection }))
+
+    await waitFor(() => {
+      expect(screen.getByText(en.testConnectionOk.replace('{count}', '1'))).toBeTruthy()
+    })
+    expect(discover).toHaveBeenCalledWith('llm-pi-ai', {
+      settingsNs: 'llm-pi-ai',
+      baseURL: 'https://gateway.acme.example/v1',
+      api: 'openai-completions',
+      apiKey: 'gw-key',
+    })
+  })
+
   it('scopes each card to fields a provider can actually own', async () => {
     // Reasoning effort is a per-MODEL capability and the
     // models under one provider disagree about it, so a provider-scoped
