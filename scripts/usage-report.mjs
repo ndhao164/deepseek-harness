@@ -82,6 +82,7 @@ function main() {
   const totals = emptyBucket()
   const byProvider = new Map()
   const byDay = new Map()
+  const keyHealth = new Map()
   for (const sample of samples) {
     addSample(totals, sample)
     const key = `${sample.provider}/${sample.model}`
@@ -90,6 +91,18 @@ function main() {
     const day = String(sample.startedAt ?? 'unknown').slice(0, 10)
     if (!byDay.has(day)) byDay.set(day, { ...emptyBucket(), day })
     addSample(byDay.get(day), sample)
+    for (const ref of Array.isArray(sample.keyAttempts) ? sample.keyAttempts : []) {
+      const key = `${sample.provider}:${ref}`
+      if (!keyHealth.has(key)) keyHealth.set(key, { key, attempts: 0, failures: 0, lastFailureAt: undefined })
+      keyHealth.get(key).attempts += 1
+    }
+    for (const ref of Array.isArray(sample.failedKeyRefs) ? sample.failedKeyRefs : []) {
+      const key = `${sample.provider}:${ref}`
+      if (!keyHealth.has(key)) keyHealth.set(key, { key, attempts: 0, failures: 0, lastFailureAt: undefined })
+      const row = keyHealth.get(key)
+      row.failures += 1
+      row.lastFailureAt = sample.startedAt
+    }
   }
   const providerRows = [...byProvider.values()].sort((left, right) => right.total - left.total).map((row) => {
     const price = prices[row.key]
@@ -99,6 +112,7 @@ function main() {
     return { ...row, cost }
   })
   const dayRows = [...byDay.values()].sort((left, right) => right.day.localeCompare(left.day))
+  const keyRows = [...keyHealth.values()].sort((left, right) => right.failures - left.failures || right.attempts - left.attempts)
   const totalCost = providerRows.every(row => row.cost === undefined)
     ? undefined
     : providerRows.reduce((sum, row) => sum + (row.cost ?? 0), 0)
@@ -115,6 +129,9 @@ function main() {
   for (const row of providerRows) {
     const avg = row.requests === 0 ? 0 : Math.round(row.durationMs / row.requests)
     console.log(`  ${row.key.padEnd(48)} req=${row.requests} err=${row.errors} tokens=${row.total} avgMs=${avg} cost=${formatCost(row.cost)}`)
+  }
+  for (const row of keyRows) {
+    console.log(`  key ${row.key.padEnd(44)} attempts=${row.attempts} failures=${row.failures}${row.lastFailureAt === undefined ? '' : ` lastFailure=${row.lastFailureAt}`}`)
   }
   for (const warning of budgetWarnings) console.log(`  WARNING: ${warning}`)
 
@@ -147,6 +164,10 @@ ${providerRows.length === 0 ? '<tr><td colspan="8">No usage recorded yet.</td></
 <h2>By day</h2>
 <table><thead><tr><th>Day (UTC)</th><th>Requests</th><th>Errors</th><th>Total tokens</th></tr></thead><tbody>
 ${dayRows.length === 0 ? '<tr><td colspan="4">No usage recorded yet.</td></tr>' : dayRows.map(row => `<tr><td>${escapeHtml(row.day)}</td><td>${formatNumber(row.requests)}</td><td class="${row.errors > 0 ? 'err' : ''}">${formatNumber(row.errors)}</td><td>${formatNumber(row.total)}</td></tr>`).join('')}
+</tbody></table>
+<h2>Key health</h2>
+<table><thead><tr><th>Provider:key ref</th><th>Attempts</th><th>Failures</th><th>Last failure</th></tr></thead><tbody>
+${keyRows.length === 0 ? '<tr><td colspan="4">No key attempts recorded yet.</td></tr>' : keyRows.map(row => `<tr><td>${escapeHtml(row.key)}</td><td>${formatNumber(row.attempts)}</td><td class="${row.failures > 0 ? 'err' : ''}">${formatNumber(row.failures)}</td><td>${escapeHtml(row.lastFailureAt ?? '-')}</td></tr>`).join('')}
 </tbody></table>
 </main></body></html>`
   fs.mkdirSync(path.dirname(htmlPath), { recursive: true })

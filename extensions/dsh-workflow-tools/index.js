@@ -172,7 +172,10 @@ export function apply(ctx) {
         if (failures.length > 0) {
           lines.push('latest failures:')
           for (const failure of failures) {
-            lines.push(`- ${failure.startedAt ?? 'unknown'} ${failure.provider}/${failure.model}: ${failure.failureCode ?? failure.outcome}`)
+            const keys = Array.isArray(failure.failedKeyRefs) && failure.failedKeyRefs.length > 0
+              ? ` keys=${failure.failedKeyRefs.join(',')}`
+              : ''
+            lines.push(`- ${failure.startedAt ?? 'unknown'} ${failure.provider}/${failure.model}: ${failure.failureCode ?? failure.outcome}${keys}`)
           }
         }
         return lines.join('\n')

@@ -176,6 +176,10 @@ export interface LlmUsageSample {
   outcome?: string
   /** Failure code of an error finish or thrown adapter failure, when one occurred. */
   failureCode?: string
+  /** Credential reference names tried during this stream, in attempt order. */
+  keyAttempts?: string[]
+  /** Credential reference names that failed during this stream, in failure order. */
+  failedKeyRefs?: string[]
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -504,8 +508,10 @@ export class PiAiAdapter extends LlmAdapter {
     let usage: TokenUsage | undefined
     let outcome: string | undefined
     let failureCode: string | undefined
+    const keyAttempts: string[] = []
+    const failedKeyRefs: string[] = []
     try {
-      for await (const chunk of this.streamWithSnapshot(options, snapshot)) {
+      for await (const chunk of this.streamWithSnapshot(options, snapshot, new Set(), keyAttempts, failedKeyRefs)) {
         if (chunk.type === 'usage') usage = chunk.usage
         if (chunk.type === 'finish') {
           outcome = chunk.reason.kind
@@ -526,6 +532,8 @@ export class PiAiAdapter extends LlmAdapter {
           ...usage === undefined ? {} : { usage },
           ...outcome === undefined ? {} : { outcome },
           ...failureCode === undefined ? {} : { failureCode },
+          ...keyAttempts.length === 0 ? {} : { keyAttempts: [...keyAttempts] },
+          ...failedKeyRefs.length === 0 ? {} : { failedKeyRefs: [...failedKeyRefs] },
         })
       } catch (observationError: unknown) {
         // Usage accounting is diagnostic only and must not fail the model stream.
@@ -550,6 +558,8 @@ export class PiAiAdapter extends LlmAdapter {
     options: GenerateOptions,
     snapshot: PiAiSnapshot,
     visited: ReadonlySet<string> = new Set(),
+    keyAttempts: string[] = [],
+    failedKeyRefs: string[] = [],
   ): AsyncIterable<StreamChunk> {
     if (options.stop !== undefined) {
       throw new LlmError('llm-pi-ai does not support GenerateOptions.stop', 'UNSUPPORTED_OPTION')
@@ -631,6 +641,8 @@ export class PiAiAdapter extends LlmAdapter {
       for (let offset = 0; offset < keys.length; offset++) {
         const keyIndex = (startIndex + offset) % keys.length
         const apiKey = keys[keyIndex]
+        const keyRef = profile.apiKeyRefs[keyIndex] ?? 'ambient'
+        keyAttempts.push(keyRef)
         if (mayRotate) this.keyCursors.set(options.provider, keyIndex)
         const consumer = new AbortController()
         const upstream = options.signal === undefined
@@ -669,6 +681,7 @@ export class PiAiAdapter extends LlmAdapter {
                   && rotatesCredential(chunk.reason.failure)) {
                   // Output already reached the caller, so the next call rotates instead of replaying this one.
                   this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+                  failedKeyRefs.push(keyRef)
                 }
                 yield chunk
                 continue
@@ -679,6 +692,7 @@ export class PiAiAdapter extends LlmAdapter {
                   // Nothing has reached the caller yet: discard this attempt and try the next key.
                   lastFailure = LlmError.fromFailure(chunk.reason.failure)
                   if (mayRotate) this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+                  failedKeyRefs.push(keyRef)
                   rotated = true
                   break
                 }
@@ -714,6 +728,7 @@ export class PiAiAdapter extends LlmAdapter {
           }
           if ((mayRotate || hasFallback) && error instanceof LlmError && rotatesCredential(error.failure)) {
             if (mayRotate) this.keyCursors.set(options.provider, (keyIndex + 1) % keys.length)
+            failedKeyRefs.push(keyRef)
             if (!committed) {
               lastFailure = error
               if (mayRotate) continue
@@ -734,6 +749,8 @@ export class PiAiAdapter extends LlmAdapter {
               { ...options, provider: candidate.provider, model: candidate.model },
               snapshot,
               chain,
+              keyAttempts,
+              failedKeyRefs,
             )
             return
           } catch (fallbackError: unknown) {
