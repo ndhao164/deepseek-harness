@@ -294,7 +294,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     setTesting(true)
     setTestResult(undefined)
     void operations.discoverModels(NS, {
-      settingsNs: NS,
       baseURL: normalizedBaseURL,
       api: protocol,
       ...probeKey === undefined ? {} : { apiKey: probeKey },

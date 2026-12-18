@@ -1423,7 +1423,6 @@ describe('hand-declared providers', () => {
       expect(screen.getByText(en.testConnectionOk.replace('{count}', '1'))).toBeTruthy()
     })
     expect(discover).toHaveBeenCalledWith('llm-pi-ai', {
-      settingsNs: 'llm-pi-ai',
       baseURL: 'https://gateway.acme.example/v1',
       api: 'openai-completions',
       apiKey: 'gw-key',
